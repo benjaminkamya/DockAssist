@@ -3,3 +3,6 @@ __pycache__/
 *.py[cod]
 .vscode/
 results/
+.pytest_cache/
+.coverage
+htmlcov/
