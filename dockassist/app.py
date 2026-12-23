@@ -250,10 +250,22 @@ def api_score_batch_export(payload: ScoreBatchRequest) -> Response:
     )
 
 
+def resolve_bind() -> tuple[str, int]:
+    """Bind locally by default, and on 0.0.0.0 when PORT is provided by a host."""
+    import os
+
+    port_value = os.environ.get("PORT")
+    host = os.environ.get("HOST")
+    if not host:
+        host = "0.0.0.0" if port_value else "127.0.0.1"
+    return host, int(port_value or "8000")
+
+
 def main() -> None:
     import uvicorn
 
-    uvicorn.run("dockassist.app:app", host="127.0.0.1", port=8000, reload=False)
+    host, port = resolve_bind()
+    uvicorn.run("dockassist.app:app", host=host, port=port, reload=False)
 
 
 if __name__ == "__main__":

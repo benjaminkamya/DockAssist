@@ -74,6 +74,22 @@ python -m dockassist.app
 
 Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
+Local runs bind to `127.0.0.1:8000`. If `PORT` is set, DockAssist binds to `0.0.0.0` unless `HOST` is provided.
+
+## Deploy on Render
+
+The repository includes a `Dockerfile` and `render.yaml` for Render's free Docker web service.
+
+1. Create a new Render Blueprint or Docker web service from this repository.
+2. Render will build the image, inject `PORT`, and use `/api/health` as the health check.
+3. After the deploy finishes, open the Render URL to use the web app.
+
+To run the same production command locally:
+
+```bash
+PORT=10000 python -m dockassist.app
+```
+
 The web app has three views:
 
 1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
