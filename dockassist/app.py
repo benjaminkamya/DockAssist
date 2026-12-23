@@ -23,6 +23,7 @@ from dockassist.conformer import mol_svg, mol_to_sdf, molecules_to_sdf
 from dockassist.core import (
     LigandChoiceRequired,
     detect_input_type,
+    docking_rule_results,
     list_pdb_ligands,
     resolve_ligand,
     screen_report,
@@ -160,6 +161,7 @@ def _batch_payload(table) -> dict:
     for record in records:
         record["passes_lipinski"] = bool(record["passes_lipinski"])
         record["svg"] = mol_svg(record["smiles"], width=180, height=120)
+        record["docking_rules"] = docking_rule_results(record)
     return {
         "summary": batch_summary(table, results, errors, duplicates),
         "results": records,
@@ -197,7 +199,7 @@ def api_batch_export_csv(payload: BatchExportRequest) -> Response:
     if not payload.molecules:
         raise _http_error(ValueError("No screened molecules to export."))
     frame = pd.DataFrame(payload.molecules)
-    drop = [column for column in ("svg",) if column in frame.columns]
+    drop = [column for column in ("svg", "docking_rules") if column in frame.columns]
     csv_text = frame.drop(columns=drop).to_csv(index=False)
     return Response(
         content=csv_text,

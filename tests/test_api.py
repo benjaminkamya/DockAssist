@@ -29,6 +29,15 @@ def test_screen_smiles_returns_svg_and_descriptors():
     assert "<svg" in payload["svg"]
     assert payload["descriptors"]["heavy_atoms"] >= 2
     assert payload["lipinski"]["passes"] is True
+    docking_rules = payload["docking"]["rules"]
+    assert docking_rules
+    assert {"label", "passed", "value", "threshold", "comparison", "explanation"} <= set(docking_rules[0])
+    heavy = next(rule for rule in docking_rules if rule["id"] == "heavy_atoms")
+    assert heavy["passed"] is False
+    assert heavy["value"] < 5
+    assert heavy["explanation"]
+    assert payload["docking"]["failed"]
+    assert payload["docking"]["failed"][0]["explanation"]
 
 
 def test_screen_rejects_invalid_smiles():
@@ -67,10 +76,20 @@ def test_batch_upload_and_exports():
     assert payload["summary"]["screened"] == 2
     assert payload["summary"]["skipped"] == 1
     assert payload["summary"]["duplicates_removed"] == 1
+    ethanol = next(row for row in payload["results"] if row["name"] == "Ethanol")
+    aspirin = next(row for row in payload["results"] if row["name"] == "Aspirin")
+    assert ethanol["docking_flags"] >= 1
+    assert ethanol["docking_rules"]
+    failed = [rule for rule in ethanol["docking_rules"] if not rule["passed"]]
+    assert failed
+    assert all(rule["comparison"] and rule["explanation"] for rule in failed)
+    assert aspirin["docking_flags"] == 0
+    assert all(rule["passed"] for rule in aspirin["docking_rules"])
 
     csv_export = client.post("/api/batch/export/csv", json={"molecules": payload["results"]})
     assert csv_export.status_code == 200
     assert "Aspirin" in csv_export.text
+    assert "docking_rules" not in csv_export.text
 
     sdf_export = client.post("/api/batch/export/sdf", json={"molecules": payload["results"]})
     assert sdf_export.status_code == 200

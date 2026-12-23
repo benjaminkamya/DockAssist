@@ -16,10 +16,10 @@ from dockassist.batch import (
     screen_batch_table,
 )
 from dockassist.core import (
-    DOCKING_RULES,
     LIPINSKI_RULES,
     Ligand,
     Structure,
+    docking_rule_results,
     resolve_ligand,
     screen,
 )
@@ -66,7 +66,12 @@ def print_report(ligand: Ligand, row: dict, structure: Structure | None) -> None
            else "More than one Lipinski violation."))
 
     section("Docking-Oriented Ligand Assessment")
-    checks(DOCKING_RULES)
+    for rule in docking_rule_results(row):
+        status = "[PASS]" if rule["passed"] else "[FAIL]"
+        print(f"{status:<8} {rule['label']}")
+        print(f"         Measured: {rule['comparison']}")
+        if not rule["passed"]:
+            print(f"         Why it matters: {rule['explanation']}")
 
     section("Interpretation")
     n = row["docking_flags"]

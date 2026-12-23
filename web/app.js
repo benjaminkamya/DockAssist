@@ -51,8 +51,16 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function badge(text, pass) {
-  return `<span class="badge ${pass ? "pass" : "fail"}">${text}</span>`;
+  return `<span class="badge ${pass ? "pass" : "fail"}">${escapeHtml(text)}</span>`;
 }
 
 function metricCards(descriptors) {
@@ -73,8 +81,69 @@ function metricCards(descriptors) {
 
 function ruleList(rules) {
   return rules.map((rule) =>
-    `<div class="rule"><span>${rule.label}</span><strong>${rule.passed ? "PASS" : "FAIL"}</strong></div>`
+    `<div class="rule"><span>${escapeHtml(rule.label)}</span><strong>${rule.passed ? "PASS" : "FAIL"}</strong></div>`
   ).join("");
+}
+
+function dockingRuleList(rules) {
+  return (rules || []).map((rule) => `
+    <div class="rule docking-rule ${rule.passed ? "pass" : "fail"}">
+      <div class="rule-head">
+        <span>${escapeHtml(rule.label)}</span>
+        <strong>${rule.passed ? "PASS" : "FAIL"}</strong>
+      </div>
+      <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+      <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+    </div>
+  `).join("");
+}
+
+function failedDockingPanel(docking) {
+  const failed = docking.failed || (docking.rules || []).filter((rule) => !rule.passed);
+  if (!failed.length) {
+    return `<p class="flag-ok">All docking-oriented checks passed. These filters flag ligand properties that commonly complicate pose sampling, pocket fit, or desolvation; they do not predict binding.</p>`;
+  }
+  return `
+    <section class="flag-panel" aria-live="polite">
+      <h3>Why these docking flags triggered</h3>
+      <p class="muted">Each failed check shows the measured value against the docking threshold and why that property matters before docking.</p>
+      ${failed.map((rule) => `
+        <article class="flag-item">
+          <div class="rule-head">
+            <strong>${escapeHtml(rule.label)}</strong>
+            ${badge("FAIL", false)}
+          </div>
+          <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+          <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+        </article>
+      `).join("")}
+    </section>
+  `;
+}
+
+function batchFlagCell(row) {
+  const rules = row.docking_rules || [];
+  const failed = rules.filter((rule) => !rule.passed);
+  if (!failed.length) {
+    return `<div class="flag-cell">${badge("No flags", true)}</div>`;
+  }
+  return `
+    <div class="flag-cell">
+      <div class="flag-badges">
+        ${failed.map((rule) => badge(rule.label, false)).join("")}
+      </div>
+      <details class="flag-details">
+        <summary>${failed.length} flag${failed.length === 1 ? "" : "s"} · why they matter</summary>
+        ${failed.map((rule) => `
+          <article class="flag-item">
+            <strong>${escapeHtml(rule.label)}</strong>
+            <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+            <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+          </article>
+        `).join("")}
+      </details>
+    </div>
+  `;
 }
 
 function viewerMarkup(id, title) {
@@ -196,12 +265,13 @@ function renderSingle(report) {
             ${badge(report.lipinski.passes ? "Lipinski pass" : "Lipinski fail", report.lipinski.passes)}
             ${badge(report.docking.flags === 0 ? "No docking flags" : report.docking.flags + " docking flags", report.docking.flags === 0)}
           </div>
+          ${failedDockingPanel(report.docking)}
           <button class="primary" id="download-sdf">Download 3D SDF</button>
       </div>
       ${metricCards(report.descriptors)}
       <div class="rules">
         <div><h3>Lipinski rules</h3>${ruleList(report.lipinski.rules)}</div>
-        <div><h3>Docking-oriented checks</h3>${ruleList(report.docking.rules)}</div>
+        <div><h3>Docking-oriented checks</h3>${dockingRuleList(report.docking.rules)}</div>
       </div>
       <p class="note">${report.limitation}</p>
     </article>
@@ -339,7 +409,7 @@ function renderBatch() {
                 <td>${row.logp}</td>
                 <td>${row.tpsa}</td>
                 <td>${row.passes_lipinski ? "Pass" : "Fail"} (${row.lipinski_violations})</td>
-                <td>${row.docking_flags}</td>
+                <td>${batchFlagCell(row)}</td>
                 <td class="smiles">${row.smiles}</td>
                 <td><button type="button" class="row-action" data-view3d="${row.smiles}" data-name="${row.name}">View 3D</button></td>
               </tr>

@@ -61,13 +61,150 @@ LIPINSKI_RULES = {
     "Hydrogen-bond acceptors <= 10": lambda d: d["hba"] <= 10,
 }
 
-DOCKING_RULES = {
-    "Molecular weight between 100 and 600 Da": lambda d: 100 <= d["molecular_weight"] <= 600,
-    "LogP between -1 and 6": lambda d: -1 <= d["logp"] <= 6,
-    "TPSA <= 140 A^2": lambda d: d["tpsa"] <= 140,
-    "Rotatable bonds <= 15": lambda d: d["rotatable_bonds"] <= 15,
-    "At least 5 heavy atoms": lambda d: d["heavy_atoms"] >= 5,
-}
+@dataclass(frozen=True)
+class DockingCheck:
+    """One docking-oriented physicochemical check with a teaching explanation."""
+
+    id: str
+    label: str
+    property: str
+    unit: str
+    threshold: str
+    minimum: float | None
+    maximum: float | None
+    pass_explanation: str
+    fail_low_explanation: str | None = None
+    fail_high_explanation: str | None = None
+
+    def evaluate(self, descriptors: dict) -> bool:
+        value = descriptors[self.property]
+        if self.minimum is not None and value < self.minimum:
+            return False
+        if self.maximum is not None and value > self.maximum:
+            return False
+        return True
+
+    def explanation_for(self, descriptors: dict) -> str:
+        value = descriptors[self.property]
+        if self.minimum is not None and value < self.minimum:
+            return self.fail_low_explanation or self.pass_explanation
+        if self.maximum is not None and value > self.maximum:
+            return self.fail_high_explanation or self.pass_explanation
+        return self.pass_explanation
+
+
+DOCKING_CHECKS = (
+    DockingCheck(
+        id="molecular_weight",
+        label="Molecular weight between 100 and 600 Da",
+        property="molecular_weight",
+        unit="Da",
+        threshold="100–600 Da",
+        minimum=100,
+        maximum=600,
+        pass_explanation=(
+            "Molecular weight is inside the 100–600 Da window commonly used "
+            "for dockable small molecules."
+        ),
+        fail_low_explanation=(
+            "This ligand is lighter than 100 Da. Very small fragments usually "
+            "make few contacts with a binding pocket, so they often bind weakly "
+            "and can dock into many sites. A docking score for such a fragment "
+            "is a poor guide to specific binding."
+        ),
+        fail_high_explanation=(
+            "This ligand is heavier than 600 Da. Large molecules often struggle "
+            "to fit a typical binding pocket, can clash with the receptor, and "
+            "have more shapes to sample, which makes pose prediction less reliable."
+        ),
+    ),
+    DockingCheck(
+        id="logp",
+        label="LogP between -1 and 6",
+        property="logp",
+        unit="",
+        threshold="-1 to 6",
+        minimum=-1,
+        maximum=6,
+        pass_explanation=(
+            "LogP is inside the -1 to 6 window used to flag extreme polarity "
+            "or lipophilicity before docking."
+        ),
+        fail_low_explanation=(
+            "LogP is below -1. Highly hydrophilic ligands pay a large desolvation "
+            "penalty when they leave water to enter a binding site, and they often "
+            "interact weakly with typical pockets."
+        ),
+        fail_high_explanation=(
+            "LogP is above 6. Extremely lipophilic ligands often have poor aqueous "
+            "solubility, bind non-specifically to hydrophobic surfaces, and can "
+            "produce misleading docking scores."
+        ),
+    ),
+    DockingCheck(
+        id="tpsa",
+        label="TPSA <= 140 A^2",
+        property="tpsa",
+        unit="Å²",
+        threshold="<= 140 Å²",
+        minimum=None,
+        maximum=140,
+        pass_explanation=(
+            "TPSA is at or below 140 Å², so polar desolvation is less likely "
+            "to dominate binding."
+        ),
+        fail_high_explanation=(
+            "TPSA is above 140 Å². A large polar surface means the ligand must "
+            "strip more water before binding, which is energetically costly, and "
+            "high polarity can also reduce membrane permeability."
+        ),
+    ),
+    DockingCheck(
+        id="rotatable_bonds",
+        label="Rotatable bonds <= 15",
+        property="rotatable_bonds",
+        unit="",
+        threshold="<= 15",
+        minimum=None,
+        maximum=15,
+        pass_explanation=(
+            "The ligand has 15 or fewer rotatable bonds, which keeps "
+            "conformational search more tractable."
+        ),
+        fail_high_explanation=(
+            "More than 15 rotatable bonds greatly expands conformational space. "
+            "Docking search can then undersample poses, so the reported pose may "
+            "be wrong even when a score is returned."
+        ),
+    ),
+    DockingCheck(
+        id="heavy_atoms",
+        label="At least 5 heavy atoms",
+        property="heavy_atoms",
+        unit="",
+        threshold=">= 5",
+        minimum=5,
+        maximum=None,
+        pass_explanation=(
+            "The ligand has at least 5 heavy atoms, enough to form a more "
+            "distinctive interaction pattern than a tiny fragment."
+        ),
+        fail_low_explanation=(
+            "Fewer than 5 heavy atoms usually means a tiny fragment. Such "
+            "molecules can fit many pockets and rarely form a distinctive "
+            "interaction pattern, so docking scores are hard to interpret as "
+            "specific binding."
+        ),
+    ),
+)
+
+
+def _docking_predicate(check: DockingCheck):
+    return lambda descriptors: check.evaluate(descriptors)
+
+
+# Kept as a label -> predicate map so the CLI can still iterate docking rules.
+DOCKING_RULES = {check.label: _docking_predicate(check) for check in DOCKING_CHECKS}
 
 LigandChooser = Callable[[list[tuple[str, str]]], tuple[str, str]]
 
@@ -336,12 +473,40 @@ def rule_results(rules: dict, descriptors: dict) -> list[dict]:
     ]
 
 
+def _format_measured(value, unit: str) -> str:
+    text = f"{value:g}" if isinstance(value, float) else str(value)
+    return f"{text} {unit}".strip()
+
+
+def docking_rule_results(descriptors: dict) -> list[dict]:
+    """Return docking checks with measured values, thresholds and explanations."""
+    results = []
+    for check in DOCKING_CHECKS:
+        value = descriptors[check.property]
+        passed = check.evaluate(descriptors)
+        measured = _format_measured(value, check.unit)
+        results.append({
+            "id": check.id,
+            "label": check.label,
+            "passed": passed,
+            "property": check.property,
+            "value": value,
+            "unit": check.unit,
+            "threshold": check.threshold,
+            "minimum": check.minimum,
+            "maximum": check.maximum,
+            "comparison": f"{measured} vs {check.threshold}",
+            "explanation": check.explanation_for(descriptors),
+        })
+    return results
+
+
 def screen(ligand: Ligand) -> dict:
     """Calculate descriptors and rule checks for one ligand as a flat row."""
     molecule = to_mol(ligand.smiles)
     d = {key: round(func(molecule), 2) for key, func in DESCRIPTORS.items()}
     violations = sum(not rule(d) for rule in LIPINSKI_RULES.values())
-    flags = [label for label, rule in DOCKING_RULES.items() if not rule(d)]
+    flags = [item["label"] for item in docking_rule_results(d) if not item["passed"]]
     return {
         "name": ligand.name, "source": ligand.source,
         "external_id": ligand.external_id, "smiles": ligand.smiles, **d,
@@ -355,6 +520,7 @@ def screen(ligand: Ligand) -> dict:
 def screen_report(ligand: Ligand, structure: Structure | None = None) -> dict:
     """Full screening payload used by the web app."""
     row = screen(ligand)
+    docking_rules = docking_rule_results(row)
     payload = {
         "ligand": {
             "name": ligand.name,
@@ -372,7 +538,8 @@ def screen_report(ligand: Ligand, structure: Structure | None = None) -> dict:
         "docking": {
             "flags": row["docking_flags"],
             "flagged_properties": row["flagged_properties"],
-            "rules": rule_results(DOCKING_RULES, row),
+            "rules": docking_rules,
+            "failed": [rule for rule in docking_rules if not rule["passed"]],
         },
         "row": row,
         "structure": None,

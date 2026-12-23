@@ -182,11 +182,72 @@ input, select {
 .badge.fail { background: #fdecec; color: var(--fail); border-color: #f3c6c2; }
 .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .rule { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 0.92rem; }
+.rule.docking-rule {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+}
+.rule-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.rule.docking-rule.fail strong { color: var(--fail); }
+.rule.docking-rule.pass strong { color: var(--pass); }
+.rule-measure, .rule-why {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: normal;
+}
+.rule.docking-rule.fail .rule-why { color: var(--ink); }
+.flag-panel {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #f3c6c2;
+  border-radius: 12px;
+  background: #fdecec;
+}
+.flag-panel h3 { margin: 0 0 6px; font-size: 1rem; color: var(--fail); }
+.flag-panel .muted { margin: 0 0 10px; }
+.flag-item {
+  padding: 8px 0;
+  border-top: 1px solid #f3c6c2;
+}
+.flag-item:first-of-type { border-top: 0; padding-top: 0; }
+.flag-ok {
+  margin: 0 0 14px;
+  color: var(--pass);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.flag-cell {
+  white-space: normal;
+  min-width: 180px;
+  max-width: 280px;
+}
+.flag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.flag-badges .badge { white-space: normal; }
+.flag-details summary {
+  cursor: pointer;
+  color: var(--fail);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.flag-details .flag-item { border-top-color: var(--line); }
 
 .toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
 .table-wrap { overflow: auto; max-height: 460px; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 0.9rem; background: white; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+td .flag-cell, td .flag-cell * { white-space: normal; }
 th { position: sticky; top: 0; background: #f7f6f2; cursor: pointer; }
 .thumb { width: 72px; height: 48px; }
 .thumb svg { width: 72px; height: 48px; }
@@ -243,4 +304,6 @@ footer {
   .topbar { display: flex; flex-direction: column; align-items: stretch; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .viewer-canvas { height: 280px; }
+  .flag-cell { min-width: 160px; max-width: none; }
+  .flag-panel, .flag-details { font-size: 0.92rem; }
 }

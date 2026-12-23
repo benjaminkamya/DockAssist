@@ -30,7 +30,7 @@
     <section id="panel-single" class="panel active">
       <div class="intro">
         <h1>Screen one ligand</h1>
-        <p>Enter a compound name, SMILES, PubChem CID or 4-character PDB ID. DockAssist resolves the structure, calculates RDKit descriptors and applies Lipinski and docking-oriented checks.</p>
+        <p>Enter a compound name, SMILES, PubChem CID or 4-character PDB ID. DockAssist resolves the structure, calculates RDKit descriptors and applies Lipinski and docking-oriented checks. Failed docking flags show the measured value, the threshold, and why the property matters for docking.</p>
       </div>
       <form id="single-form" class="card form-row">
         <label class="grow">
@@ -56,7 +56,7 @@
     <section id="panel-batch" class="panel">
       <div class="intro">
         <h1>Batch CSV screener</h1>
-        <p>Upload a CSV with an <code>input</code> column. Failed rows are logged, duplicates are removed by canonical SMILES, and passing ligands can be exported as a docking-ready 3D SDF.</p>
+        <p>Upload a CSV with an <code>input</code> column. Failed rows are logged, duplicates are removed by canonical SMILES, flagged ligands show which docking checks failed and why, and passing ligands can be exported as a docking-ready 3D SDF.</p>
       </div>
       <div class="card dropzone" id="dropzone">
         <input id="batch-file" type="file" accept=".csv,text/csv" hidden />
