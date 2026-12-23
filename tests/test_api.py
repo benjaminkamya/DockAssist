@@ -15,7 +15,8 @@ def test_health_and_homepage():
     home = client.get("/")
     assert home.status_code == 200
     assert "DockAssist" in home.text
-    assert "ML explorer" in home.text
+    assert "Diversity & ADMET" in home.text
+    assert "3Dmol" in home.text or "3dmol" in home.text.lower()
 
 
 def test_screen_smiles_returns_svg_and_descriptors():
@@ -38,10 +39,13 @@ def test_screen_rejects_invalid_smiles():
 
 
 def test_sdf_endpoint_returns_molfile():
-    response = client.post("/api/sdf", json={"smiles": "CCO", "name": "ethanol"})
-    assert response.status_code == 200
-    assert "$$$$" in response.text
-    assert "V2000" in response.text or "V3000" in response.text
+    posted = client.post("/api/sdf", json={"smiles": "CCO", "name": "ethanol"})
+    assert posted.status_code == 200
+    assert "$$$$" in posted.text
+    assert "V2000" in posted.text or "V3000" in posted.text
+    fetched = client.get("/api/sdf", params={"smiles": "CCO", "name": "ethanol"})
+    assert fetched.status_code == 200
+    assert "V2000" in fetched.text or "V3000" in fetched.text
 
 
 def test_batch_upload_and_exports():
@@ -84,25 +88,54 @@ def test_pca_endpoint():
     assert "silhouette" in payload["kmeans"]
 
 
-def test_classify_example_dataset():
-    response = client.post("/api/ml/classify-json", json={"use_example": True, "tune": False})
+def test_score_batch_endpoint_returns_bbb_and_logs():
+    response = client.post("/api/ml/score-batch", json={
+        "molecules": [
+            {"name": "Aspirin", "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O"},
+            {"name": "Caffeine", "smiles": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C"},
+            {"name": "Broken", "smiles": "C1=CC=CC=C1C("},
+        ]
+    })
     assert response.status_code == 200
     payload = response.json()
-    assert payload["cv"]["n_splits"] == 5
-    assert len(payload["models"]) == 4
-    assert "specificity" in payload["models"][0]["metrics"]
-    assert "precision" in payload["models"][0]["metrics"]
-    assert "recall" in payload["models"][0]["metrics"]
+    assert payload["n_molecules"] == 2
+    assert payload["errors"]
+    assert payload["bbb_model"] == "logistic_regression"
+    assert payload["solubility_model"] == "ridge"
+    row = payload["results"][0]
+    assert row["bbb_prediction"] in {"BBB+", "BBB-"}
+    assert 0 <= row["bbb_probability"] <= 1
+    assert "predicted_logs" in row
+    assert "passes_lipinski" in row
+    assert "docking_ready" in row
+    assert any("teaching" in note.lower() or "admet" in note.lower() for note in payload["notes"])
 
 
-def test_regression_example_dataset():
-    response = client.post(
-        "/api/ml/classify-json",
-        json={"example": "solubility", "task": "regression"},
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["task"] == "regression"
-    assert {model["id"] for model in payload["models"]} == {"ridge", "lasso"}
-    assert "rmse" in payload["models"][0]["metrics"]
-    assert "r2" in payload["models"][0]["metrics"]
+def test_score_batch_rejects_empty_and_invalid_molecules():
+    empty = client.post("/api/ml/score-batch", json={"molecules": []})
+    assert empty.status_code == 400
+    invalid_only = client.post("/api/ml/score-batch", json={
+        "molecules": [{"name": "Broken", "smiles": "not-a-smiles-$$$"}],
+    })
+    assert invalid_only.status_code == 400
+
+
+def test_score_batch_csv_export():
+    body = {
+        "molecules": [
+            {"name": "Aspirin", "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O"},
+            {"name": "Ibuprofen", "smiles": "CC(C)Cc1ccc(C(C)C(=O)O)cc1"},
+        ]
+    }
+    scored = client.post("/api/ml/score-batch", json=body)
+    assert scored.status_code == 200
+    exported = client.post("/api/ml/score-batch/export", json=body)
+    assert exported.status_code == 200
+    assert "bbb_prediction" in exported.text
+    assert "predicted_logs" in exported.text
+    assert "Aspirin" in exported.text
+
+
+def test_removed_coursework_endpoints_are_gone():
+    assert client.post("/api/ml/classify-json", json={"use_example": True}).status_code == 404
+    assert client.get("/api/ml/example").status_code == 404

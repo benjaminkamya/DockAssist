@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from io import BytesIO, StringIO
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -27,10 +27,8 @@ from dockassist.core import (
     screen_report,
 )
 from dockassist.ml import (
-    example_labelled_path,
-    example_regression_path,
-    fit_supervised,
     pca_from_csv_or_smiles,
+    score_batch_molecules,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -66,14 +64,9 @@ class PcaRequest(BaseModel):
     k: int = 3
 
 
-class ClassifyRequest(BaseModel):
-    csv_text: str | None = None
-    use_example: bool = False
-    example: str | None = None
-    target_column: str | None = None
-    tune: bool = False
+class ScoreBatchRequest(BaseModel):
+    molecules: list[dict] = Field(default_factory=list)
     balanced: bool = True
-    task: str = "auto"
 
 
 def _http_error(error: Exception, status: int = 400) -> HTTPException:
@@ -132,6 +125,15 @@ def api_svg(smiles: str) -> Response:
     except ValueError as error:
         raise _http_error(error) from error
     return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.get("/api/sdf")
+def api_sdf_get(smiles: str, name: str = "ligand") -> Response:
+    try:
+        sdf = mol_to_sdf(smiles, name)
+    except ValueError as error:
+        raise _http_error(error) from error
+    return Response(content=sdf, media_type="chemical/x-mdl-sdfile")
 
 
 @app.post("/api/sdf")
@@ -224,81 +226,28 @@ def api_pca(payload: PcaRequest) -> dict:
         raise _http_error(error) from error
 
 
-@app.get("/api/ml/example")
-def api_ml_example() -> dict:
-    path = example_labelled_path()
-    if not path.exists():
-        raise _http_error(ValueError("The example labelled dataset is missing."), 500)
-    table = pd.read_csv(path)
-    return {
-        "filename": path.name,
-        "n_rows": int(len(table)),
-        "columns": list(table.columns),
-        "preview": table.head(8).to_dict(orient="records"),
-        "note": (
-            "Illustrative blood-brain barrier labels for teaching the ML workflow. "
-            "They are curated teaching labels, not a clinical BBB model."
-        ),
-    }
-
-
-def _example_source(example: str | None, use_example: bool, task: str):
-    if example == "solubility" or (use_example and task == "regression"):
-        return example_regression_path()
-    if example == "bbb" or use_example:
-        return example_labelled_path()
-    return None
-
-
-@app.post("/api/ml/classify")
-async def api_classify(
-    file: UploadFile | None = File(None),
-    use_example: bool = Form(False),
-    example: str | None = Form(None),
-    target_column: str | None = Form(None),
-    tune: bool = Form(False),
-    balanced: bool = Form(True),
-    task: str = Form("auto"),
-    csv_text: str | None = Form(None),
-) -> dict:
+@app.post("/api/ml/score-batch")
+def api_score_batch(payload: ScoreBatchRequest) -> dict:
     try:
-        source = _example_source(example, use_example, task)
-        if source is None and file is not None:
-            source = StringIO((await file.read()).decode("utf-8"))
-        elif source is None and csv_text:
-            source = StringIO(csv_text)
-        if source is None:
-            raise ValueError("Upload a labelled CSV or use a built-in example dataset.")
-        return fit_supervised(
-            source,
-            task=task,
-            target_column=target_column or None,
-            tune=tune,
-            balanced=balanced,
-        )
+        return score_batch_molecules(payload.molecules, balanced=payload.balanced)
     except ValueError as error:
         raise _http_error(error) from error
     except Exception as error:
-        raise _http_error(ValueError(f"Could not train the models: {error}")) from error
+        raise _http_error(ValueError(f"Could not score the batch: {error}")) from error
 
 
-@app.post("/api/ml/classify-json")
-def api_classify_json(payload: ClassifyRequest) -> dict:
+@app.post("/api/ml/score-batch/export")
+def api_score_batch_export(payload: ScoreBatchRequest) -> Response:
     try:
-        source = _example_source(payload.example, payload.use_example, payload.task)
-        if source is None and payload.csv_text:
-            source = StringIO(payload.csv_text)
-        if source is None:
-            raise ValueError("Upload a labelled CSV or use a built-in example dataset.")
-        return fit_supervised(
-            source,
-            task=payload.task,
-            target_column=payload.target_column,
-            tune=payload.tune,
-            balanced=payload.balanced,
-        )
+        scored = score_batch_molecules(payload.molecules, balanced=payload.balanced)
     except ValueError as error:
         raise _http_error(error) from error
+    frame = pd.DataFrame(scored["results"])
+    return Response(
+        content=frame.to_csv(index=False),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="dockassist_ml_shortlist.csv"'},
+    )
 
 
 def main() -> None:

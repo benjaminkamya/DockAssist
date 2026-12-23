@@ -96,8 +96,42 @@ input, select {
 
 .result-hero {
   display: grid;
-  grid-template-columns: 320px 1fr;
+  grid-template-columns: 280px 1fr;
   gap: 18px;
+}
+.viewer-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 16px 0;
+}
+.viewer-panel {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  min-width: 0;
+  overflow: hidden;
+}
+.viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.viewer-canvas {
+  position: relative;
+  width: 100%;
+  height: 320px;
+  min-width: 0;
+}
+.viewer-fallback {
+  padding: 18px;
+  color: var(--muted);
+}
+.row-action {
+  padding: 4px 10px;
+  font-size: 0.82rem;
 }
 .structure {
   background: white;
@@ -193,7 +227,8 @@ footer {
 }
 
 @media (max-width: 900px) {
-  .topbar, .result-hero, .grid-2, .rules, .cards { grid-template-columns: 1fr; display: grid; }
+  .topbar, .result-hero, .grid-2, .rules, .cards, .viewer-layout { grid-template-columns: 1fr; display: grid; }
   .topbar { display: flex; flex-direction: column; align-items: stretch; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .viewer-canvas { height: 280px; }
 }

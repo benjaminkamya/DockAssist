@@ -1,6 +1,6 @@
 # DockAssist
 
-DockAssist is a ligand pre-screener for molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. Version 1 keeps the original command-line tool and adds a local web app with batch visualisation, 3D SDF export, and an ML explorer built from MSc Machine Learning methods.
+DockAssist is a ligand pre-screener for molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. Version 1 keeps the original command-line tool and adds a local web app with batch visualisation, an interactive 3D viewer, 3D SDF export, and docking-oriented diversity and ADMET pre-filters.
 
 ![DockAssist Demo](demo.png)
 
@@ -19,7 +19,8 @@ DockAssist is a ligand pre-screener for molecular docking. It supports compound 
   - results table, error log and summary statistics are saved
 - Chemical-space plot (molecular weight vs logP) with the Lipinski region marked
 - Web app for single-ligand screening, batch CSV upload, 2D depictions and 3D SDF export
-- ML explorer: PCA and K-Means chemical-space analysis, leakage-free classifiers, and Ridge/Lasso regression
+- Interactive 3D viewer for RDKit conformers, with stick, ball-and-stick, spacefill and surface styles
+- Diversity and ADMET tools: PCA/K-Means on a screened batch, plus BBB and solubility pre-filter scores
 
 ## Installation
 
@@ -53,6 +54,8 @@ To run a batch directly:
 python DockAssist.py --batch example_ligands.csv --out results
 ```
 
+The batch plot opens automatically in an interactive terminal. Use `--no-open` or `DOCKASSIST_NO_OPEN=1` to skip that, including in tests and other non-interactive sessions.
+
 ### Batch CSV format
 
 | Column | Required | Meaning |
@@ -73,40 +76,23 @@ Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
 
 The web app has three views:
 
-1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure, descriptor cards and pass/fail badges, then download a 3D SDF conformer generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
-2. **Batch CSV** — drag-and-drop a CSV or load `example_ligands.csv`, filter the deduplicated table, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
-3. **ML explorer** — map chemical space with PCA and K-Means, compare leakage-free classifiers, or fit Ridge/Lasso regression on a continuous target.
+1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
+2. **Batch CSV** — drag-and-drop a CSV or load `example_ligands.csv`, filter the deduplicated table, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
+3. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
 
 If a PDB entry contains several ligands, the web app asks you to choose one.
 
-## ML explorer
+## Diversity and ADMET pre-filter
 
-The ML views reuse the same RDKit descriptors as the screener and follow methods from the MSc Machine Learning module (SPC707P):
+These tools reuse the same RDKit descriptors as the screener and keep only the ML steps that help docking preparation:
 
-**Unsupervised analysis (Lectures 6 and 8)**
-- `StandardScaler` + PCA (`n_components=2`) with explained variance and descriptor loadings
-- K-Means on the standardised descriptors, with selectable `k` from 2 to 6
-- Elbow inertias and silhouette scores to help choose `k`
-- PCA scatter plot coloured by cluster
+- `StandardScaler` + PCA and K-Means on the user's screened batch, to spot redundant analogues and pick a diverse subset
+- one leakage-free BBB pipeline: `StandardScaler` + `LogisticRegression` with balanced class weights, fitted on `data/example_bbb.csv`
+- one leakage-free solubility pipeline: `StandardScaler` + `Ridge`, fitted on `data/example_solubility.csv`
 
-**Classification (Lectures 3, 9, 10 and Seminar 11)**
-- `pandas` tables of SMILES and labels
-- `StandardScaler` fitted **inside** each training fold
-- `sklearn.pipeline.Pipeline` so preprocessing cannot leak into held-out molecules
-- `LogisticRegression`, `DecisionTreeClassifier`, RBF `SVC` and `RandomForestClassifier`
-- optional `class_weight="balanced"` for imbalanced labels
-- 5-fold `StratifiedKFold` cross-validation reporting F1, precision, recall (sensitivity), specificity and ROC-AUC
-- optional `GridSearchCV` tuning
+After a batch screen, use **Score batch with ML** or **Score screened batch**. DockAssist returns each molecule's Lipinski result, docking-readiness, predicted BBB class and probability, and predicted logS. The shortlist is sortable and filterable, and can be downloaded as CSV.
 
-**Regularised regression (Lectures 4 and 5)**
-- `Ridge` and `Lasso` inside a `Pipeline` with `StandardScaler`
-- 5-fold CV reporting RMSE and R²
-
-A small curated teaching set is included at `data/example_bbb.csv`. The labels are illustrative blood-brain barrier classes for practising the workflow. They are **not** a validated BBB model.
-
-A second teaching set, `data/example_solubility.csv`, contains approximate logS values for Ridge/Lasso practice. Those values are illustrative, not a curated experimental solubility benchmark.
-
-Classification CSVs need a SMILES column (`smiles` or `input`) and a binary target column with values `0` and `1`. Regression CSVs need a continuous numeric target such as `logS`.
+The BBB labels and logS values are small teaching datasets. They are **not** validated ADMET models.
 
 ## Example batch result
 
@@ -130,7 +116,7 @@ The project was created to streamline ligand pre-screening tasks commonly perfor
 
 DockAssist was created to make computational chemistry more accessible. During my studies, I found that many tools and tutorials assumed prior knowledge and were difficult for beginners to approach. DockAssist aims to bridge that gap by providing clear, visual, and educational ligand pre-screening without paywalls or unnecessary complexity.
 
-The V1 ML explorer extends that teaching aim with methods from my MSc Machine Learning module (SPC707P): PCA, K-Means, regularised linear models, trees, SVMs, ensembles, imbalanced-class metrics, and strict leakage control.
+The V1 web app keeps that teaching aim and uses a small set of MSc Machine Learning methods where they help docking preparation: PCA, K-Means, and leakage-free BBB and solubility pre-filters.
 
 📄 Dissertation:
 https://github.com/benjaminkamya/Undergraduate-Dissertation 
@@ -150,7 +136,7 @@ https://github.com/benjaminkamya/Undergraduate-Dissertation
 
 DockAssist is a ligand pre-screening tool. It does **not** perform molecular docking or predict binding affinity, docking scores, binding poses, selectivity, or biological activity.
 
-The ML explorer learns a user-supplied label or continuous value from physicochemical descriptors. Cross-validated scores on small teaching sets are unstable and must not be treated as evidence of target binding, solubility in a new chemical series, or clinical performance.
+Batch BBB and logS predictions are teaching-model estimates from physicochemical descriptors. They must not be treated as evidence of target binding, experimental solubility, or clinical performance.
 
 ## License
 

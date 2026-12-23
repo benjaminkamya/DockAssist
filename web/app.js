@@ -1,8 +1,13 @@
 const state = {
   batch: null,
+  scored: null,
+  scoreFilter: "all",
+  scoreSortKey: "rank",
+  scoreSortDir: 1,
   sortKey: "name",
   sortDir: 1,
   filter: "all",
+  viewers: {},
 };
 
 const statusEl = document.getElementById("status");
@@ -72,6 +77,105 @@ function ruleList(rules) {
   ).join("");
 }
 
+function viewerMarkup(id, title) {
+  return `
+    <div class="viewer-panel">
+      <div class="viewer-toolbar">
+        <strong>${title}</strong>
+        <button type="button" data-style="stick">Stick</button>
+        <button type="button" data-style="ballstick">Ball & Stick</button>
+        <button type="button" data-style="spacefill">Spacefill</button>
+        <button type="button" data-surface="toggle">Surface</button>
+        <button type="button" data-reset="true">Reset view</button>
+      </div>
+      <div id="${id}" class="viewer-canvas"></div>
+    </div>
+  `;
+}
+
+function mol3dReady() {
+  return typeof window.$3Dmol !== "undefined";
+}
+
+function waitFor3Dmol(timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (mol3dReady()) {
+      resolve(true);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (mol3dReady()) {
+        clearInterval(timer);
+        resolve(true);
+      } else if (Date.now() - started > timeoutMs) {
+        clearInterval(timer);
+        resolve(false);
+      }
+    }, 50);
+  });
+}
+
+function applyViewerStyle(viewer, style) {
+  viewer.setStyle({}, {});
+  if (style === "spacefill") viewer.setStyle({}, { sphere: {} });
+  else if (style === "ballstick") viewer.setStyle({}, { stick: {}, sphere: { scale: 0.28 } });
+  else viewer.setStyle({}, { stick: {} });
+  viewer.render();
+}
+
+async function mountViewer(containerId, smiles, name) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const ready = await waitFor3Dmol();
+  if (!ready) {
+    container.innerHTML = `<p class="viewer-fallback">The interactive 3D viewer needs 3Dmol.js and could not load it. Download the SDF to inspect the conformer offline.</p>`;
+    return;
+  }
+  container.innerHTML = "";
+  try {
+    const response = await fetch(`/api/sdf?smiles=${encodeURIComponent(smiles)}&name=${encodeURIComponent(name || "ligand")}`);
+    if (!response.ok) {
+      const payload = await response.json();
+      throw new Error(payload.detail || "Could not generate a 3D conformer.");
+    }
+    const sdf = await response.text();
+    const viewer = window.$3Dmol.createViewer(container, { backgroundColor: "#fcfcfb" });
+    viewer.addModel(sdf, "sdf");
+    applyViewerStyle(viewer, "stick");
+    viewer.zoomTo();
+    viewer.render();
+    const record = { viewer, style: "stick", surface: false };
+    state.viewers[containerId] = record;
+    const panel = container.closest(".viewer-panel");
+    panel.querySelectorAll("[data-style]").forEach((button) => {
+      button.onclick = () => {
+        record.style = button.dataset.style;
+        applyViewerStyle(viewer, record.style);
+        if (record.surface) {
+          viewer.removeAllSurfaces();
+          viewer.addSurface(window.$3Dmol.SurfaceType.VDW, { opacity: 0.72, color: "white" });
+          viewer.render();
+        }
+      };
+    });
+    panel.querySelector("[data-surface]").onclick = () => {
+      record.surface = !record.surface;
+      viewer.removeAllSurfaces();
+      if (record.surface) {
+        viewer.addSurface(window.$3Dmol.SurfaceType.VDW, { opacity: 0.72, color: "white" });
+      }
+      viewer.render();
+    };
+    panel.querySelector("[data-reset]").onclick = () => {
+      viewer.zoomTo();
+      viewer.render();
+    };
+  } catch (error) {
+    container.innerHTML = `<p class="viewer-fallback">${error.message}</p>`;
+  }
+}
+
 function renderSingle(report) {
   const root = document.getElementById("single-result");
   const ligand = report.ligand;
@@ -79,9 +183,11 @@ function renderSingle(report) {
   root.hidden = false;
   root.innerHTML = `
     <article class="card">
-      <div class="result-hero">
+      <div class="viewer-layout">
         <div class="structure">${report.svg}</div>
-        <div>
+        ${viewerMarkup("single-viewer", "3D conformer")}
+      </div>
+      <div>
           <h2>${ligand.name}</h2>
           <p class="meta">${ligand.source}${ligand.external_id ? " · " + ligand.external_id : ""}</p>
           <p class="smiles">${ligand.smiles}</p>
@@ -91,7 +197,6 @@ function renderSingle(report) {
             ${badge(report.docking.flags === 0 ? "No docking flags" : report.docking.flags + " docking flags", report.docking.flags === 0)}
           </div>
           <button class="primary" id="download-sdf">Download 3D SDF</button>
-        </div>
       </div>
       ${metricCards(report.descriptors)}
       <div class="rules">
@@ -113,6 +218,7 @@ function renderSingle(report) {
     }
     downloadBlob(await response.blob(), `${ligand.name.replaceAll(" ", "_")}.sdf`);
   };
+  mountViewer("single-viewer", ligand.smiles, ligand.name);
 }
 
 function renderLigandChoice(payload, query) {
@@ -206,6 +312,7 @@ function renderBatch() {
           </select>
           <button type="button" id="export-csv">Export CSV</button>
           <button type="button" class="primary" id="export-sdf">Export 3D SDF</button>
+          <button type="button" class="primary" id="score-batch">Score batch with ML</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -220,6 +327,7 @@ function renderBatch() {
               <th data-key="lipinski_violations">Lipinski</th>
               <th data-key="docking_flags">Docking flags</th>
               <th>SMILES</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
@@ -233,11 +341,16 @@ function renderBatch() {
                 <td>${row.passes_lipinski ? "Pass" : "Fail"} (${row.lipinski_violations})</td>
                 <td>${row.docking_flags}</td>
                 <td class="smiles">${row.smiles}</td>
+                <td><button type="button" class="row-action" data-view3d="${row.smiles}" data-name="${row.name}">View 3D</button></td>
               </tr>
             `).join("")}
           </tbody>
         </table>
       </div>
+    </article>
+    <article class="card" id="batch-viewer-card" hidden>
+      <h2 id="batch-viewer-title">3D preview</h2>
+      ${viewerMarkup("batch-viewer", "Selected ligand")}
     </article>
     <article class="card">
       <h2>Chemical space</h2>
@@ -272,6 +385,16 @@ function renderBatch() {
   });
   document.getElementById("export-csv").onclick = exportCsv;
   document.getElementById("export-sdf").onclick = exportSdf;
+  document.getElementById("score-batch").onclick = (event) => scoreCurrentBatch(event.target, "batch-score");
+  root.querySelectorAll("[data-view3d]").forEach((button) => {
+    button.onclick = () => {
+      const card = document.getElementById("batch-viewer-card");
+      card.hidden = false;
+      document.getElementById("batch-viewer-title").textContent = `3D preview · ${button.dataset.name}`;
+      mountViewer("batch-viewer", button.dataset.view3d, button.dataset.name);
+      card.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+  });
   drawScatter(
     document.getElementById("chem-plot"),
     state.batch.results.map((row) => ({
@@ -283,6 +406,7 @@ function renderBatch() {
     })),
     { xlabel: "Molecular weight (Da)", ylabel: "LogP", lipinski: true },
   );
+  if (state.scored) renderScorePanels();
 }
 
 async function runBatch(file) {
@@ -290,6 +414,7 @@ async function runBatch(file) {
   const body = new FormData();
   body.append("file", file);
   state.batch = await api("/api/batch", { method: "POST", body });
+  state.scored = null;
   renderBatch();
   showStatus(`Screened ${state.batch.summary.screened} unique ligands.`, "ok");
 }
@@ -331,6 +456,7 @@ document.getElementById("load-example").onclick = async (event) => {
   try {
     showStatus("Screening example ligands…");
     state.batch = await api("/api/batch/example");
+    state.scored = null;
     renderBatch();
     showStatus(`Screened ${state.batch.summary.screened} unique ligands from example_ligands.csv.`, "ok");
   } catch (error) {
@@ -523,109 +649,148 @@ document.getElementById("run-pca").onclick = async (event) => {
   }
 };
 
-function metricCell(metric) {
-  return `${metric.mean} ± ${metric.std}`;
+function filteredScoreRows() {
+  if (!state.scored) return [];
+  let rows = [...state.scored.results];
+  if (state.scoreFilter === "shortlist") {
+    rows = rows.filter((row) => row.docking_ready && row.bbb_prediction === "BBB+");
+  }
+  if (state.scoreFilter === "docking") rows = rows.filter((row) => row.docking_ready);
+  if (state.scoreFilter === "bbb") rows = rows.filter((row) => row.bbb_prediction === "BBB+");
+  rows.sort((a, b) => {
+    const left = a[state.scoreSortKey];
+    const right = b[state.scoreSortKey];
+    if (left === right) return 0;
+    return (left > right ? 1 : -1) * state.scoreSortDir;
+  });
+  return rows;
 }
 
-function renderClassifier(payload) {
-  const root = document.getElementById("ml-result");
-  if (payload.task === "regression") {
-    root.innerHTML = `
-      <p>${payload.n_molecules} molecules · target <code>${payload.target_column}</code> ·
-         ${payload.cv.n_splits}-fold CV</p>
-      <div class="table-wrap">
-      <table class="metrics-table">
-        <thead><tr><th>Model</th><th>RMSE</th><th>R²</th></tr></thead>
+function scoreTableHtml() {
+  const payload = state.scored;
+  const rows = filteredScoreRows();
+  return `
+    <p>${payload.n_molecules} scored · ${payload.shortlist_count} docking-ready BBB+ ·
+       BBB ${payload.bbb_model_name} · solubility ${payload.solubility_model_name}</p>
+    <div class="toolbar">
+      <select id="score-filter">
+        <option value="all">All scored ligands</option>
+        <option value="shortlist">Docking-ready + BBB+</option>
+        <option value="docking">Docking-ready only</option>
+        <option value="bbb">BBB+ only</option>
+      </select>
+      <button type="button" class="primary" id="download-combined-csv">Download Combined CSV</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th data-score-key="rank">Rank</th>
+            <th data-score-key="name">Molecule</th>
+            <th data-score-key="passes_lipinski">Lipinski</th>
+            <th data-score-key="docking_ready">Docking Ready</th>
+            <th data-score-key="bbb_probability">Predicted BBB</th>
+            <th data-score-key="predicted_logs">Predicted logS</th>
+          </tr>
+        </thead>
         <tbody>
-          ${payload.models.map((model) => `
+          ${rows.map((row) => `
             <tr>
-              <td>${model.name}</td>
-              <td>${metricCell(model.metrics.rmse)}</td>
-              <td>${metricCell(model.metrics.r2)}</td>
+              <td>${row.rank}</td>
+              <td>${row.name}</td>
+              <td>${row.passes_lipinski ? "Pass" : "Fail"}</td>
+              <td>${row.docking_ready ? "Yes" : "No"}</td>
+              <td>${row.bbb_prediction} (${row.bbb_probability})</td>
+              <td>${row.predicted_logs}</td>
             </tr>
           `).join("")}
         </tbody>
       </table>
-      </div>
-      ${payload.models.map((model) => `
-        <h3>${model.name} |coefficient|</h3>
-        ${renderBars(model.feature_importance)}
-      `).join("")}
-      <div class="note">${payload.notes.join(" ")}</div>
-    `;
-    return;
-  }
-  root.innerHTML = `
-    <p>${payload.n_molecules} molecules · target <code>${payload.target_column}</code> ·
-       ${payload.cv.n_splits}-fold stratified CV · class weight ${payload.class_weight || "none"}</p>
-    <div class="table-wrap">
-    <table class="metrics-table">
-      <thead><tr><th>Model</th><th>F1</th><th>Precision</th><th>Recall</th><th>Specificity</th><th>ROC-AUC</th></tr></thead>
-      <tbody>
-        ${payload.models.map((model) => `
-          <tr>
-            <td>${model.name}${model.tuned ? " (tuned)" : ""}</td>
-            <td>${metricCell(model.metrics.f1)}</td>
-            <td>${metricCell(model.metrics.precision)}</td>
-            <td>${metricCell(model.metrics.recall)}</td>
-            <td>${metricCell(model.metrics.specificity)}</td>
-            <td>${metricCell(model.metrics.roc_auc)}</td>
-          </tr>
-        `).join("")}
-      </tbody>
-    </table>
     </div>
-    ${payload.models.map((model) => `
-      <h3>${model.name} feature importance</h3>
-      ${model.feature_importance.length ? renderBars(model.feature_importance) : `<p class="muted">${model.importance_note}</p>`}
-    `).join("")}
     <div class="note">${payload.notes.join(" ")}</div>
   `;
 }
 
-function syncTaskControls() {
-  const regression = document.getElementById("ml-task").value === "regression";
-  document.getElementById("balanced-wrap").hidden = regression;
-  document.getElementById("tune-wrap").hidden = regression;
-  document.getElementById("train-example").textContent = regression
-    ? "Train on example solubility set"
-    : "Train on example BBB set";
-  document.getElementById("ml-result").innerHTML = "";
-}
-
-async function trainClassifier(useExample) {
-  const task = document.getElementById("ml-task").value;
-  const body = new FormData();
-  body.append("task", task);
-  body.append("use_example", useExample ? "true" : "false");
-  body.append("example", useExample ? (task === "regression" ? "solubility" : "bbb") : "");
-  body.append("tune", document.getElementById("ml-tune").checked ? "true" : "false");
-  body.append("balanced", document.getElementById("ml-balanced").checked ? "true" : "false");
-  if (!useExample) {
-    const file = document.getElementById("ml-file").files[0];
-    if (!file) throw new Error("Choose a labelled CSV first.");
-    body.append("file", file);
+function bindScoreTableControls(root) {
+  const filter = root.querySelector("#score-filter");
+  if (filter) {
+    filter.value = state.scoreFilter;
+    filter.onchange = (event) => {
+      state.scoreFilter = event.target.value;
+      renderScorePanels();
+    };
   }
-  showStatus("Training leakage-free pipelines with cross-validation…");
-  const payload = await api("/api/ml/classify", { method: "POST", body });
-  renderClassifier(payload);
-  showStatus("Cross-validation finished.", "ok");
+  const download = root.querySelector("#download-combined-csv");
+  if (download) download.onclick = downloadCombinedCsv;
+  root.querySelectorAll("[data-score-key]").forEach((header) => {
+    header.onclick = () => {
+      const key = header.dataset.scoreKey;
+      state.scoreSortDir = state.scoreSortKey === key ? -state.scoreSortDir : 1;
+      state.scoreSortKey = key;
+      renderScorePanels();
+    };
+  });
 }
 
-document.getElementById("ml-task").addEventListener("change", syncTaskControls);
-syncTaskControls();
+function renderScorePanels() {
+  if (!state.scored) return;
+  const html = scoreTableHtml();
+  ["batch-score", "ml-score"].forEach((id) => {
+    const root = document.getElementById(id);
+    if (!root) return;
+    root.hidden = false;
+    root.innerHTML = id === "batch-score" ? `<article class="card"><h2>ML-scored docking shortlist</h2>${html}</article>` : html;
+    bindScoreTableControls(root);
+  });
+}
 
-document.getElementById("train-example").onclick = async (event) => {
-  setBusy(event.target, true, "Training…");
-  try { await trainClassifier(true); }
-  catch (error) { showStatus(error.message, "error"); }
-  finally { setBusy(event.target, false); }
-};
-document.getElementById("train-upload").onclick = async (event) => {
-  setBusy(event.target, true, "Training…");
-  try { await trainClassifier(false); }
-  catch (error) { showStatus(error.message, "error"); }
-  finally { setBusy(event.target, false); }
+async function downloadCombinedCsv() {
+  if (!state.scored || !state.batch) return;
+  const response = await fetch("/api/ml/score-batch/export", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ molecules: state.batch.results }),
+  });
+  if (!response.ok) {
+    const payload = await response.json();
+    showStatus(payload.detail || "Combined CSV export failed", "error");
+    return;
+  }
+  downloadBlob(await response.blob(), "dockassist_ml_shortlist.csv");
+}
+
+async function scoreCurrentBatch(button, targetId) {
+  if (!state.batch) {
+    showStatus("Screen a batch in Tab 2 first, then score those ligands with the ML models.", "error");
+    const mlRoot = document.getElementById("ml-score");
+    if (mlRoot) {
+      mlRoot.innerHTML = `<p class="muted">No screened batch is loaded yet. Open Batch CSV, screen a file, then return here.</p>`;
+    }
+    return;
+  }
+  setBusy(button, true, "Scoring…");
+  try {
+    showStatus("Fitting teaching models and scoring the screened batch…");
+    state.scored = await api("/api/ml/score-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ molecules: state.batch.results }),
+    });
+    state.scoreFilter = "all";
+    renderScorePanels();
+    if (targetId === "batch-score") {
+      document.getElementById("batch-score").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    showStatus(`Scored ${state.scored.n_molecules} ligands with the BBB and solubility models.`, "ok");
+  } catch (error) {
+    showStatus(error.message, "error");
+  } finally {
+    setBusy(button, false);
+  }
+}
+
+document.getElementById("score-screened-batch").onclick = (event) => {
+  scoreCurrentBatch(event.target, "ml-score");
 };
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -637,5 +802,9 @@ document.querySelectorAll(".tab").forEach((tab) => {
     document.querySelectorAll(".panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === `panel-${tab.dataset.tab}`);
     });
+    if (tab.dataset.tab === "ml" && !state.batch) {
+      document.getElementById("ml-score").innerHTML =
+        `<p class="muted">No screened batch is loaded yet. Open Batch CSV, screen a file, then return here.</p>`;
+    }
   });
 });

@@ -98,7 +98,7 @@ def run_interactive() -> int:
             default = Path(__file__).resolve().parent.parent / "example_ligands.csv"
             entered = input(f"CSV file [Enter for {default.name}]: ").strip().strip('"')
             csv_path = Path(entered) if entered else default
-            return run_batch(csv_path, csv_path.parent / "results")
+            return run_batch(csv_path, csv_path.parent / "results", open_plot=True)
         value = input(f"Enter {'PDB structure ID' if choice == 'pdb' else choice}: ").strip()
         ligand, structure = resolve_ligand(value, kind=choice, interactive=True)
         print_report(ligand, screen(ligand), structure)
@@ -111,7 +111,7 @@ def run_interactive() -> int:
     return 0
 
 
-def run_batch(csv_path: Path, out_dir: Path) -> int:
+def run_batch(csv_path: Path, out_dir: Path, open_plot: bool = True) -> int:
     """Screen every ligand in a CSV, clean the results, save table and plot."""
     import pandas as pd
 
@@ -163,12 +163,26 @@ def run_batch(csv_path: Path, out_dir: Path) -> int:
     medians = results[["molecular_weight", "logp", "tpsa", "rotatable_bonds"]].median()
     print(medians.round(2).to_string())
     print(f"\nOutputs saved to {out_dir.resolve()}")
-    open_file(plot_path)
+    if open_plot and should_open_plot():
+        open_file(plot_path)
     return 0
+
+
+def should_open_plot() -> bool:
+    """Skip GUI opening in tests, CI, or other non-interactive sessions."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    if os.environ.get("DOCKASSIST_NO_OPEN", "").strip() in {"1", "true", "TRUE", "yes"}:
+        return False
+    if not sys.stdout.isatty():
+        return False
+    return True
 
 
 def open_file(path: Path) -> None:
     """Open a file in the system's default viewer (best effort)."""
+    if not should_open_plot():
+        return
     try:
         if sys.platform.startswith("win"):
             os.startfile(path)  # type: ignore[attr-defined]
@@ -186,5 +200,9 @@ def main() -> int:
     parser.add_argument("--batch", type=Path, help="CSV of ligands ('input' column)")
     parser.add_argument("--out", type=Path, default=Path("results"),
                         help="folder for batch outputs (default: results)")
+    parser.add_argument("--no-open", action="store_true",
+                        help="do not open the batch chemical-space plot")
     args = parser.parse_args()
-    return run_batch(args.batch, args.out) if args.batch else run_interactive()
+    if args.batch:
+        return run_batch(args.batch, args.out, open_plot=not args.no_open)
+    return run_interactive()

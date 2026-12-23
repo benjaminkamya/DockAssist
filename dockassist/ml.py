@@ -682,3 +682,138 @@ def example_regression_path() -> Path:
 
 def parse_csv_text(text: str) -> pd.DataFrame:
     return pd.read_csv(StringIO(text))
+
+
+SCORE_NOTE = (
+    "Built-in BBB and solubility models are fitted on small teaching datasets. "
+    "They complement Lipinski and docking-readiness checks and never replace "
+    "docking scores or experimental ADMET. Molecules that also appear in a "
+    "teaching set can receive optimistic scores."
+)
+
+_SCORE_CACHE: dict[tuple, dict] = {}
+BBB_MODEL_IDS = {kind for kind, _title in CLASSIFIERS}
+SOLUBILITY_MODEL_IDS = {"ridge", "lasso"}
+
+
+def _bbb_probability(pipeline: Pipeline, features: pd.DataFrame) -> np.ndarray:
+    model = pipeline.named_steps["model"]
+    if hasattr(pipeline, "predict_proba"):
+        proba = pipeline.predict_proba(features)
+        classes = list(model.classes_)
+        if 1 in classes:
+            return proba[:, classes.index(1)]
+    if hasattr(pipeline, "decision_function"):
+        scores = np.asarray(pipeline.decision_function(features), dtype=float)
+        return 1.0 / (1.0 + np.exp(-scores))
+    predictions = pipeline.predict(features)
+    return np.asarray(predictions, dtype=float)
+
+
+def fit_scoring_models(balanced: bool = True) -> dict:
+    """Fit one leakage-free BBB classifier and one solubility regressor."""
+    cache_key = ("logistic_regression", "ridge", bool(balanced))
+    if cache_key in _SCORE_CACHE:
+        return _SCORE_CACHE[cache_key]
+
+    bbb_frame = prepare_labelled_dataset(load_labelled_table(example_labelled_path()))["frame"]
+    bbb_pipeline = _classifier_pipeline("logistic_regression", balanced=balanced)
+    bbb_pipeline.fit(bbb_frame[FEATURE_COLUMNS].astype(float), bbb_frame["target"].astype(int))
+
+    sol_frame = prepare_regression_dataset(load_labelled_table(example_regression_path()))["frame"]
+    sol_pipeline = _regression_pipeline("ridge")
+    sol_pipeline.fit(sol_frame[FEATURE_COLUMNS].astype(float), sol_frame["target"].astype(float))
+
+    fitted = {
+        "bbb_model": "logistic_regression",
+        "bbb_model_name": "Logistic Regression",
+        "solubility_model": "ridge",
+        "solubility_model_name": "Ridge",
+        "bbb_pipeline": bbb_pipeline,
+        "solubility_pipeline": sol_pipeline,
+        "balanced": bool(balanced),
+    }
+    _SCORE_CACHE[cache_key] = fitted
+    return fitted
+
+
+def score_batch_molecules(
+    molecules: list[dict],
+    balanced: bool = True,
+) -> dict:
+    """Score a screened batch with BBB classification and logS regression."""
+    if not molecules:
+        raise ValueError("No screened molecules were provided. Run a batch screen first.")
+
+    models = fit_scoring_models(balanced=balanced)
+
+    rows = []
+    errors = []
+    seen = set()
+    for molecule in molecules:
+        smiles = str(molecule.get("smiles") or molecule.get("input") or "").strip()
+        name = str(molecule.get("name") or smiles or "ligand")
+        try:
+            mol_smiles = canonical(smiles)
+            if mol_smiles in seen:
+                continue
+            seen.add(mol_smiles)
+            ligand = Ligand(name, "SMILES", smiles, mol_smiles)
+            screened = screen(ligand)
+            rows.append(screened)
+        except ValueError as error:
+            errors.append({"input": smiles or name, "error": str(error)})
+
+    if not rows:
+        raise ValueError("No valid molecules could be scored.")
+
+    frame = pd.DataFrame(rows)
+    features = frame[FEATURE_COLUMNS].astype(float)
+    bbb_labels = models["bbb_pipeline"].predict(features)
+    bbb_proba = _bbb_probability(models["bbb_pipeline"], features)
+    predicted_logs = models["solubility_pipeline"].predict(features)
+
+    scored = []
+    for index, row in frame.iterrows():
+        probability = float(bbb_proba[index])
+        docking_ready = int(row["docking_flags"]) == 0
+        scored.append({
+            "name": row["name"],
+            "smiles": row["smiles"],
+            "molecular_weight": float(row["molecular_weight"]),
+            "logp": float(row["logp"]),
+            "passes_lipinski": bool(row["passes_lipinski"]),
+            "lipinski_violations": int(row["lipinski_violations"]),
+            "docking_flags": int(row["docking_flags"]),
+            "docking_ready": docking_ready,
+            "bbb_prediction": "BBB+" if int(bbb_labels[index]) == 1 else "BBB-",
+            "bbb_probability": round(probability, 4),
+            "predicted_logs": round(float(predicted_logs[index]), 4),
+        })
+
+    scored.sort(
+        key=lambda item: (
+            not (item["docking_ready"] and item["bbb_prediction"] == "BBB+"),
+            not item["docking_ready"],
+            -item["bbb_probability"],
+            -item["predicted_logs"],
+        )
+    )
+    for rank, item in enumerate(scored, start=1):
+        item["rank"] = rank
+
+    return {
+        "n_molecules": len(scored),
+        "bbb_model": models["bbb_model"],
+        "bbb_model_name": models["bbb_model_name"],
+        "solubility_model": models["solubility_model"],
+        "solubility_model_name": models["solubility_model_name"],
+        "class_weight": "balanced" if balanced else None,
+        "results": scored,
+        "errors": errors,
+        "shortlist_count": sum(
+            1 for item in scored
+            if item["docking_ready"] and item["bbb_prediction"] == "BBB+"
+        ),
+        "notes": [SCORE_NOTE],
+    }

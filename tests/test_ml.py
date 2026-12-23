@@ -7,17 +7,15 @@ from dockassist.ml import (
     FEATURE_COLUMNS,
     _classifier_pipeline,
     _regression_pipeline,
-    classify_from_csv,
     descriptor_frame,
     pca_projection,
     prepare_labelled_dataset,
-    regress_from_csv,
+    score_batch_molecules,
 )
 
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_BBB = ROOT / "data" / "example_bbb.csv"
-EXAMPLE_SOLUBILITY = ROOT / "data" / "example_solubility.csv"
 
 
 def test_pca_returns_two_components_loadings_and_kmeans():
@@ -34,34 +32,13 @@ def test_pca_returns_two_components_loadings_and_kmeans():
     assert [row["k"] for row in result["kmeans"]["elbow"]] == [2, 3, 4]
 
 
-def test_classifier_pipelines_keep_scaler_inside():
-    for kind in ("logistic_regression", "decision_tree", "svm_rbf", "random_forest"):
-        pipeline = _classifier_pipeline(kind, balanced=True)
-        assert isinstance(pipeline, Pipeline)
-        assert list(pipeline.named_steps) == ["scaler", "model"]
-        assert pipeline.named_steps["model"].class_weight == "balanced"
-
-
-def test_example_bbb_dataset_trains_without_leakage():
-    result = classify_from_csv(EXAMPLE_BBB, tune=False, balanced=True)
-    assert result["n_molecules"] >= 40
-    assert result["cv"]["strategy"] == "StratifiedKFold"
-    assert result["cv"]["n_splits"] == 5
-    assert result["leakage_control"]["scaler_inside_cv"] is True
-    assert {model["id"] for model in result["models"]} == {
-        "logistic_regression",
-        "decision_tree",
-        "svm_rbf",
-        "random_forest",
-    }
-    for model in result["models"]:
-        assert model["pipeline_steps"] == ["scaler", "model"]
-        for metric in ("f1", "precision", "recall", "specificity", "roc_auc"):
-            assert 0 <= model["metrics"][metric]["mean"] <= 1
-        if model["id"] != "svm_rbf":
-            assert len(model["feature_importance"]) == len(FEATURE_COLUMNS)
-    assert any("binding" in note.lower() or "affinity" in note.lower() for note in result["notes"])
-    assert any("specificity" in note.lower() for note in result["notes"])
+def test_scoring_pipelines_keep_scaler_inside():
+    bbb = _classifier_pipeline("logistic_regression", balanced=True)
+    solubility = _regression_pipeline("ridge")
+    assert isinstance(bbb, Pipeline)
+    assert list(bbb.named_steps) == ["scaler", "model"]
+    assert bbb.named_steps["model"].class_weight == "balanced"
+    assert list(solubility.named_steps) == ["scaler", "model"]
 
 
 def test_labelled_dataset_rejects_non_binary_target():
@@ -77,17 +54,16 @@ def test_labelled_dataset_rejects_non_binary_target():
     assert raised
 
 
-def test_ridge_and_lasso_pipelines_and_cv_metrics():
-    for kind in ("ridge", "lasso"):
-        pipeline = _regression_pipeline(kind)
-        assert list(pipeline.named_steps) == ["scaler", "model"]
-    result = regress_from_csv(EXAMPLE_SOLUBILITY)
-    assert result["task"] == "regression"
-    assert result["cv"]["strategy"] == "KFold"
-    assert result["cv"]["n_splits"] == 5
-    assert {model["id"] for model in result["models"]} == {"ridge", "lasso"}
-    for model in result["models"]:
-        assert model["metrics"]["rmse"]["mean"] > 0
-        assert model["pipeline_steps"] == ["scaler", "model"]
-        assert len(model["feature_importance"]) == len(FEATURE_COLUMNS)
-    assert any("affinity" in note.lower() or "qsar" in note.lower() for note in result["notes"])
+def test_score_batch_molecules_combines_screening_and_predictions():
+    payload = score_batch_molecules([
+        {"name": "Aspirin", "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O"},
+        {"name": "Metformin", "smiles": "CN(C)C(=N)N=C(N)N"},
+    ])
+    assert payload["n_molecules"] == 2
+    assert payload["bbb_model"] == "logistic_regression"
+    assert payload["solubility_model"] == "ridge"
+    names = {row["name"] for row in payload["results"]}
+    assert names == {"Aspirin", "Metformin"}
+    assert payload["results"][0]["rank"] == 1
+    assert all(row["bbb_prediction"] in {"BBB+", "BBB-"} for row in payload["results"])
+    assert EXAMPLE_BBB.exists()

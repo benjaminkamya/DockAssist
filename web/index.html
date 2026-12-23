@@ -6,6 +6,7 @@
   <title>DockAssist — Ligand pre-screener</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -19,7 +20,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="single" role="tab" aria-selected="true">Single ligand</button>
       <button class="tab" data-tab="batch" role="tab" aria-selected="false">Batch CSV</button>
-      <button class="tab" data-tab="ml" role="tab" aria-selected="false">ML explorer</button>
+      <button class="tab" data-tab="ml" role="tab" aria-selected="false">Diversity & ADMET</button>
     </nav>
   </header>
 
@@ -66,18 +67,19 @@
         </div>
       </div>
       <div id="batch-result" hidden></div>
+      <div id="batch-score" hidden></div>
     </section>
 
     <section id="panel-ml" class="panel">
       <div class="intro">
-        <h1>ML explorer</h1>
-        <p>Unsupervised maps use PCA and K-Means. Supervised models use leakage-free pipelines and cross-validation. None of these scores are binding affinities.</p>
+        <h1>Diversity and ADMET pre-filter</h1>
+        <p>Use chemical-space clustering to pick a diverse docking subset, then score the same screened batch for BBB and solubility. These teaching-model predictions complement docking scores.</p>
       </div>
 
       <div class="stack">
         <article class="card">
-          <h2>Chemical-space map</h2>
-          <p class="muted">StandardScaler + PCA, with K-Means on the same scaled descriptors. Run a batch first.</p>
+          <h2>Chemical-space diversity</h2>
+          <p class="muted">PCA and K-Means on the screened batch help spot redundant analogues before docking. Run a batch first.</p>
           <div class="actions">
             <label>
               Clusters k
@@ -95,36 +97,16 @@
         </article>
 
         <article class="card">
-          <h2>Supervised models</h2>
-          <p class="muted">Classification compares four pipelines. Regression compares Ridge and Lasso on a continuous target such as logS.</p>
-          <label>
-            Task
-            <select id="ml-task">
-              <option value="classification">Classification</option>
-              <option value="regression">Regression</option>
-            </select>
-          </label>
-          <label class="file-label">
-            Labelled CSV
-            <input id="ml-file" type="file" accept=".csv,text/csv" />
-          </label>
-          <label class="check" id="balanced-wrap">
-            <input id="ml-balanced" type="checkbox" checked />
-            Use balanced class weights
-          </label>
-          <label class="check" id="tune-wrap">
-            <input id="ml-tune" type="checkbox" />
-            Tune classifiers with GridSearchCV
-          </label>
+          <h2>Batch ADMET pre-filter</h2>
+          <p class="muted">Scores the latest screened batch with one BBB classifier and one solubility model. Screen ligands in Batch CSV first.</p>
           <div class="actions">
-            <button type="button" class="primary" id="train-example">Train on example BBB set</button>
-            <button type="button" id="train-upload">Train on uploaded CSV</button>
+            <button type="button" class="primary" id="score-screened-batch">Score screened batch</button>
           </div>
-          <div id="ml-result"></div>
+          <div id="ml-score"></div>
         </article>
       </div>
       <aside class="note" id="ml-note">
-        Models learn a supplied label from descriptors. They do not predict binding affinity, docking scores or biological activity. Small teaching sets give unstable metrics.
+        Predictions use small built-in teaching datasets and complement, rather than replace, docking scores or experimental ADMET.
       </aside>
     </section>
   </main>
