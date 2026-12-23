@@ -1,6 +1,7 @@
 const state = {
   batch: null,
   scored: null,
+  pca: null,
   scoreFilter: "all",
   scoreSortKey: "rank",
   scoreSortDir: 1,
@@ -11,6 +12,7 @@ const state = {
   complex: null,
   complexBox: null,
   complexOpenSteps: [],
+  groupsTouched: false,
 };
 
 const statusEl = document.getElementById("status");
@@ -408,7 +410,7 @@ function renderBatch() {
           </select>
           <button type="button" id="export-csv">Export CSV</button>
           <button type="button" class="primary" id="export-sdf">Export 3D SDF</button>
-          <button type="button" class="primary" id="score-batch">Score batch with ML</button>
+          <button type="button" class="primary" id="score-batch">Run ADMET check</button>
         </div>
       </div>
       ${batchCards(rows)}
@@ -504,6 +506,7 @@ function renderBatch() {
     { xlabel: "Molecular weight (Da)", ylabel: "LogP", lipinski: true },
   );
   if (state.scored) renderScorePanels();
+  updateMlPanel();
 }
 
 const CSV_EXTENSIONS = /\.(csv|txt)$/i;
@@ -545,6 +548,7 @@ async function runBatch(file) {
   body.append("file", file, file.name || "ligands.csv");
   state.batch = await api("/api/batch", { method: "POST", body });
   state.scored = null;
+  state.pca = null;
   renderBatch();
   showStatus(`Screened ${state.batch.summary.screened} unique ligands.`, "ok");
 }
@@ -595,19 +599,24 @@ document.getElementById("batch-file").addEventListener("change", async (event) =
 document.getElementById("batch-file").addEventListener("cancel", () => {
   showStatus("No file was selected. Choose a .csv file and try again.", "error");
 });
-document.getElementById("load-example").onclick = async (event) => {
-  setBusy(event.target, true, "Loading…");
+async function loadExampleBatch(button) {
+  setBusy(button, true, "Loading…");
   try {
     showStatus("Screening example ligands…");
     state.batch = await api("/api/batch/example");
     state.scored = null;
+    state.pca = null;
     renderBatch();
     showStatus(`Screened ${state.batch.summary.screened} unique ligands from example_ligands.csv.`, "ok");
   } catch (error) {
     showStatus(error.message, "error");
   } finally {
-    setBusy(event.target, false);
+    setBusy(button, false);
   }
+}
+
+document.getElementById("load-example").onclick = (event) => {
+  loadExampleBatch(event.target);
 };
 ["dragenter", "dragover"].forEach((name) => {
   dropzone.addEventListener(name, (event) => {
@@ -627,6 +636,7 @@ dropzone.addEventListener("drop", async (event) => {
 });
 
 function drawScatter(canvas, points, options) {
+  if (!canvas) return;
   const ratio = window.devicePixelRatio || 1;
   const width = canvas.clientWidth || 640;
   const height = canvas.clientHeight || 360;
@@ -639,10 +649,10 @@ function drawScatter(canvas, points, options) {
   const pad = { l: 54, r: 18, t: 18, b: 42 };
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
-  let xMin = Math.min(0, ...xs);
-  let xMax = Math.max(options.lipinski ? 650 : 1, ...xs);
-  let yMin = Math.min(options.lipinski ? -2 : Math.min(...ys) - 0.5, ...ys);
-  let yMax = Math.max(options.lipinski ? 7 : Math.max(...ys) + 0.5, ...ys);
+  let xMin = options.lipinski ? Math.min(0, ...xs) : Math.min(...xs);
+  let xMax = options.lipinski ? Math.max(650, ...xs) : Math.max(...xs);
+  let yMin = options.lipinski ? Math.min(-2, ...ys) : Math.min(...ys);
+  let yMax = options.lipinski ? Math.max(7, ...ys) : Math.max(...ys);
   if (xMin === xMax) xMax += 1;
   if (yMin === yMax) yMax += 1;
   const xPad = (xMax - xMin) * 0.08;
@@ -699,19 +709,25 @@ function drawScatter(canvas, points, options) {
     drawn.push({ ...point, cx: x, cy: y });
   });
 
-  canvas.onmousemove = (event) => {
+  const showHit = (clientX, clientY) => {
     const rect = canvas.getBoundingClientRect();
-    const mx = event.clientX - rect.left;
-    const my = event.clientY - rect.top;
-    const hit = drawn.find((point) => Math.hypot(point.cx - mx, point.cy - my) < 9);
+    const mx = clientX - rect.left;
+    const my = clientY - rect.top;
+    const hit = drawn.find((point) => Math.hypot(point.cx - mx, point.cy - my) < 12);
     if (!hit) {
       tooltip.hidden = true;
       return;
     }
     tooltip.hidden = false;
     tooltip.innerHTML = hit.detail || hit.label;
-    tooltip.style.left = `${event.clientX + 12}px`;
-    tooltip.style.top = `${event.clientY + 12}px`;
+    tooltip.style.left = `${Math.min(clientX + 12, window.innerWidth - 180)}px`;
+    tooltip.style.top = `${clientY + 12}px`;
+  };
+  canvas.onmousemove = (event) => showHit(event.clientX, event.clientY);
+  canvas.onclick = (event) => showHit(event.clientX, event.clientY);
+  canvas.ontouchstart = (event) => {
+    const touch = event.touches[0];
+    if (touch) showHit(touch.clientX, touch.clientY);
   };
   canvas.onmouseleave = () => { tooltip.hidden = true; };
 }
@@ -729,67 +745,218 @@ function renderBars(rows, valueKey = "importance") {
 
 const CLUSTER_COLORS = ["#2a78d6", "#eb6834", "#1f7a4d", "#7c3aed", "#b45309", "#0f766e"];
 
-document.getElementById("run-pca").onclick = async (event) => {
-  if (!state.batch) {
-    showStatus("Run a batch screen first so PCA has a descriptor table.", "error");
+function batchReadyForMl() {
+  return Boolean(state.batch && state.batch.results && state.batch.results.length);
+}
+
+function updateMlPanel() {
+  const empty = document.getElementById("ml-empty");
+  const status = document.getElementById("ml-batch-status");
+  const tools = document.getElementById("ml-tools");
+  const ready = batchReadyForMl();
+  if (empty) empty.hidden = ready;
+  if (tools) tools.hidden = !ready;
+  if (status) {
+    if (ready) {
+      status.hidden = false;
+      status.textContent = `Using ${state.batch.results.length} screened ligand${state.batch.results.length === 1 ? "" : "s"}.`;
+    } else {
+      status.hidden = true;
+      status.textContent = "";
+    }
+  }
+  const groupButton = document.getElementById("run-pca");
+  const admetButton = document.getElementById("score-screened-batch");
+  if (groupButton) groupButton.disabled = !ready;
+  if (admetButton) admetButton.disabled = !ready;
+  refreshGroupChoices();
+  if (!ready) {
+    const pcaRoot = document.getElementById("pca-result");
+    const mlRoot = document.getElementById("ml-score");
+    if (pcaRoot) pcaRoot.innerHTML = "";
+    if (mlRoot) mlRoot.innerHTML = "";
+  }
+}
+
+function refreshGroupChoices() {
+  const select = document.getElementById("kmeans-k");
+  if (!select) return;
+  const n = batchReadyForMl() ? state.batch.results.length : 12;
+  const maxK = Math.max(2, Math.min(6, n - 1));
+  const current = Number(select.value) || 3;
+  [...select.options].forEach((option) => {
+    const value = Number(option.value);
+    option.disabled = value > maxK;
+    option.hidden = value > maxK;
+  });
+  if (current > maxK || current < 2) select.value = String(Math.min(3, maxK));
+  else if (!state.groupsTouched && !state.pca) select.value = String(Math.min(3, maxK));
+}
+
+function clusterMembers(points) {
+  const groups = {};
+  points.forEach((point) => {
+    const key = String(point.cluster);
+    groups[key] = groups[key] || [];
+    groups[key].push(point);
+  });
+  return Object.keys(groups)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((cluster) => ({ cluster, members: groups[String(cluster)] }));
+}
+
+function representativeForGroup(members) {
+  const cx = members.reduce((sum, point) => sum + point.pc1, 0) / members.length;
+  const cy = members.reduce((sum, point) => sum + point.pc2, 0) / members.length;
+  return members.reduce((best, point) => {
+    const distance = (point.pc1 - cx) ** 2 + (point.pc2 - cy) ** 2;
+    return distance < best.distance ? { point, distance } : best;
+  }, { point: members[0], distance: Infinity }).point;
+}
+
+function drawPcaPlot(payload) {
+  drawScatter(
+    document.getElementById("pca-plot"),
+    payload.points.map((point) => ({
+      x: point.pc1,
+      y: point.pc2,
+      label: point.name,
+      color: CLUSTER_COLORS[point.cluster % CLUSTER_COLORS.length],
+      detail: `${point.name}<br>Group ${point.cluster + 1}`,
+    })),
+    { xlabel: "Map 1", ylabel: "Map 2", lipinski: false },
+  );
+}
+
+function renderPcaResult(payload) {
+  const root = document.getElementById("pca-result");
+  const kmeans = payload.kmeans;
+  const groups = clusterMembers(payload.points);
+  const picks = groups.map((group) => representativeForGroup(group.members));
+  const suggested = kmeans.suggested_k_by_silhouette;
+  const suggestion = suggested && suggested !== kmeans.k
+    ? ` A diversity check suggests ${suggested} groups may be a clearer split for this set.`
+    : "";
+  root.innerHTML = `
+    <div class="takeaway">
+      <strong>Found ${kmeans.k} group${kmeans.k === 1 ? "" : "s"}.</strong>
+      A diverse starter pick is one molecule from each group:
+      ${picks.map((point) => escapeHtml(point.name)).join(", ")}.
+      ${suggestion}
+    </div>
+    <div class="group-legend">
+      ${groups.map((group) => `
+        <span class="chip">
+          <span class="swatch" style="background:${CLUSTER_COLORS[group.cluster % CLUSTER_COLORS.length]}"></span>
+          Group ${group.cluster + 1} · ${group.members.length}
+        </span>
+      `).join("")}
+    </div>
+    <canvas id="pca-plot" class="plot"></canvas>
+    <div class="group-picks">
+      ${groups.map((group) => {
+        const pick = representativeForGroup(group.members);
+        return `
+          <article class="group-card">
+            <div class="check-head">
+              <strong>Group ${group.cluster + 1}</strong>
+              <span class="badge note">${group.members.length} molecule${group.members.length === 1 ? "" : "s"}</span>
+            </div>
+            <p class="meta">Starter pick: ${escapeHtml(pick.name)}</p>
+            <p>${group.members.map((point) => escapeHtml(point.name)).join(", ")}</p>
+          </article>
+        `;
+      }).join("")}
+    </div>
+    <details class="ml-details">
+      <summary>Details</summary>
+      <p>The map uses PCA. Map 1 explains ${(payload.explained_variance_ratio.pc1 * 100).toFixed(1)}% of the descriptor spread, Map 2 explains ${(payload.explained_variance_ratio.pc2 * 100).toFixed(1)}%, and together they explain ${(payload.explained_variance_total * 100).toFixed(1)}%.</p>
+      <p>K-Means used ${kmeans.k} groups. Silhouette ${kmeans.silhouette ?? "n/a"} · inertia ${kmeans.inertia} · silhouette suggests ${suggested} groups.</p>
+      <h3>Group-count check</h3>
+      <div class="table-wrap">
+        <table class="metrics-table">
+          <thead><tr><th>Groups</th><th>Inertia</th><th>Silhouette</th></tr></thead>
+          <tbody>
+            ${kmeans.elbow.map((row) => `
+              <tr>
+                <td>${row.k}${row.k === kmeans.k ? " · selected" : ""}</td>
+                <td>${row.inertia}</td>
+                <td>${row.silhouette ?? "n/a"}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      <h3>What drives Map 1</h3>
+      ${renderBars(payload.loadings.map((row) => ({ ...row, importance: row.pc1 })), "importance")}
+      <h3>Map coordinates</h3>
+      <div class="table-wrap">
+        <table class="metrics-table">
+          <thead><tr><th>Molecule</th><th>Group</th><th>Map 1</th><th>Map 2</th></tr></thead>
+          <tbody>
+            ${payload.points.map((point) => `
+              <tr>
+                <td>${escapeHtml(point.name)}</td>
+                <td>${point.cluster + 1}</td>
+                <td>${point.pc1}</td>
+                <td>${point.pc2}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">${payload.note} ${kmeans.note}</p>
+    </details>
+  `;
+  drawPcaPlot(payload);
+}
+
+async function findSimilarGroups(button) {
+  if (!batchReadyForMl()) {
+    updateMlPanel();
+    showStatus("Load the example batch, or screen a CSV in Batch CSV, then find similar groups.", "error");
+    document.getElementById("ml-empty").scrollIntoView({ behavior: "smooth", block: "nearest" });
     return;
   }
-  setBusy(event.target, true, "Projecting…");
+  if (state.batch.results.length < 3) {
+    showStatus("Grouping needs at least three screened molecules.", "error");
+    return;
+  }
+  setBusy(button, true, "Grouping…");
   try {
-    const payload = await api("/api/ml/pca", {
+    const requestGroups = async (k) => api("/api/ml/pca", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         smiles: state.batch.results.map((row) => row.smiles),
         names: state.batch.results.map((row) => row.name),
-        k: Number(document.getElementById("kmeans-k").value),
+        k,
       }),
     });
-    const root = document.getElementById("pca-result");
-    const kmeans = payload.kmeans;
-    root.innerHTML = `
-      <p>PC1 ${(payload.explained_variance_ratio.pc1 * 100).toFixed(1)}% ·
-         PC2 ${(payload.explained_variance_ratio.pc2 * 100).toFixed(1)}% ·
-         total ${(payload.explained_variance_total * 100).toFixed(1)}%</p>
-      <p>K-Means k=${kmeans.k} · silhouette ${kmeans.silhouette ?? "n/a"} ·
-         inertia ${kmeans.inertia} · silhouette suggests k=${kmeans.suggested_k_by_silhouette}</p>
-      <canvas id="pca-plot" class="plot"></canvas>
-      <h3>Elbow / silhouette</h3>
-      <div class="table-wrap">
-      <table class="metrics-table">
-        <thead><tr><th>k</th><th>Inertia</th><th>Silhouette</th></tr></thead>
-        <tbody>
-          ${kmeans.elbow.map((row) => `
-            <tr>
-              <td>${row.k}${row.k === kmeans.k ? " · selected" : ""}</td>
-              <td>${row.inertia}</td>
-              <td>${row.silhouette ?? "n/a"}</td>
-            </tr>
-          `).join("")}
-        </tbody>
-      </table>
-      </div>
-      <h3>Descriptor loadings</h3>
-      ${renderBars(payload.loadings.map((row) => ({ ...row, importance: row.pc1 })), "importance")}
-      <p class="muted">${payload.note} ${kmeans.note}</p>
-    `;
-    drawScatter(
-      document.getElementById("pca-plot"),
-      payload.points.map((point) => ({
-        x: point.pc1,
-        y: point.pc2,
-        label: point.name,
-        color: CLUSTER_COLORS[point.cluster % CLUSTER_COLORS.length],
-        detail: `${point.name}<br>cluster ${point.cluster + 1} · PC1 ${point.pc1} · PC2 ${point.pc2}`,
-      })),
-      { xlabel: "PC1", ylabel: "PC2", lipinski: false },
-    );
-    showStatus("");
+    const select = document.getElementById("kmeans-k");
+    let payload = await requestGroups(Number(select.value));
+    const suggested = payload.kmeans.suggested_k_by_silhouette;
+    if (!state.groupsTouched && suggested && suggested !== payload.kmeans.k) {
+      select.value = String(suggested);
+      payload = await requestGroups(suggested);
+    }
+    state.pca = payload;
+    renderPcaResult(payload);
+    showStatus(`Found ${payload.kmeans.k} groups in the screened batch.`, "ok");
   } catch (error) {
     showStatus(error.message, "error");
   } finally {
-    setBusy(event.target, false);
+    setBusy(button, false);
+    updateMlPanel();
   }
+}
+
+document.getElementById("kmeans-k").addEventListener("change", () => {
+  state.groupsTouched = true;
+});
+document.getElementById("run-pca").onclick = (event) => {
+  findSimilarGroups(event.target);
 };
 
 function filteredScoreRows() {
@@ -800,6 +967,9 @@ function filteredScoreRows() {
   }
   if (state.scoreFilter === "docking") rows = rows.filter((row) => row.docking_ready);
   if (state.scoreFilter === "bbb") rows = rows.filter((row) => row.bbb_prediction === "BBB+");
+  if (state.scoreFilter === "soluble") {
+    rows = rows.filter((row) => solubilityBand(row.predicted_logs).label === "Good");
+  }
   rows.sort((a, b) => {
     const left = a[state.scoreSortKey];
     const right = b[state.scoreSortKey];
@@ -809,6 +979,36 @@ function filteredScoreRows() {
   return rows;
 }
 
+function solubilityBand(logS) {
+  if (logS >= -4) return { label: "Good", kind: "pass" };
+  if (logS >= -6) return { label: "Moderate", kind: "mid" };
+  return { label: "Low", kind: "fail" };
+}
+
+function brainEntry(row) {
+  return row.bbb_prediction === "BBB+"
+    ? { label: "Likely", kind: "pass" }
+    : { label: "Unlikely", kind: "fail" };
+}
+
+function admetTakeaway(row) {
+  const solubility = solubilityBand(row.predicted_logs).label.toLowerCase();
+  const brain = brainEntry(row).label.toLowerCase();
+  const dissolve = solubility === "good"
+    ? "likely to dissolve in water"
+    : solubility === "moderate"
+      ? "only moderately likely to dissolve in water"
+      : "unlikely to dissolve well in water";
+  const entry = brain === "likely"
+    ? "likely to cross into the brain"
+    : "unlikely to cross into the brain";
+  return `${row.name} looks ${dissolve} and ${entry}.`;
+}
+
+function admetBadge(text, kind) {
+  return `<span class="badge ${kind}">${escapeHtml(text)}</span>`;
+}
+
 function scoreTableHtml() {
   const payload = state.scored;
   const rows = filteredScoreRows();
@@ -816,13 +1016,13 @@ function scoreTableHtml() {
     <p>${payload.n_molecules} scored · ${payload.shortlist_count} docking-ready BBB+ ·
        BBB ${payload.bbb_model_name} · solubility ${payload.solubility_model_name}</p>
     <div class="toolbar">
-      <select id="score-filter">
+      <select class="score-filter">
         <option value="all">All scored ligands</option>
         <option value="shortlist">Docking-ready + BBB+</option>
         <option value="docking">Docking-ready only</option>
         <option value="bbb">BBB+ only</option>
       </select>
-      <button type="button" class="primary" id="download-combined-csv">Download Combined CSV</button>
+      <button type="button" class="primary download-combined-csv">Download Combined CSV</button>
     </div>
     <div class="table-wrap">
       <table>
@@ -854,8 +1054,109 @@ function scoreTableHtml() {
   `;
 }
 
+function admetResultsHtml() {
+  const payload = state.scored;
+  const rows = filteredScoreRows();
+  const good = payload.results.filter((row) => solubilityBand(row.predicted_logs).label === "Good").length;
+  const likely = payload.results.filter((row) => row.bbb_prediction === "BBB+").length;
+  return `
+    <div class="takeaway">
+      <strong>${payload.n_molecules} molecules checked.</strong>
+      ${good} look good for water solubility, and ${likely} look likely to enter the brain.
+    </div>
+    <div class="toolbar">
+      <select class="score-filter">
+        <option value="all">All molecules</option>
+        <option value="soluble">Good solubility</option>
+        <option value="bbb">Likely brain entry</option>
+        <option value="shortlist">Good docking start + likely brain entry</option>
+      </select>
+      <button type="button" class="primary download-combined-csv">Download CSV</button>
+    </div>
+    <div class="admet-cards">
+      ${rows.map((row) => {
+        const solubility = solubilityBand(row.predicted_logs);
+        const brain = brainEntry(row);
+        return `
+          <article class="admet-card">
+            <strong class="batch-card-name">${escapeHtml(row.name)}</strong>
+            <div class="badges">
+              ${admetBadge(`${solubility.label} solubility`, solubility.kind)}
+              ${admetBadge(`${brain.label} brain entry`, brain.kind)}
+            </div>
+            <p>${escapeHtml(admetTakeaway(row))}</p>
+            <p class="meta">Solubility score ${row.predicted_logs} · brain-entry chance ${Math.round(row.bbb_probability * 100)}%</p>
+            <details class="ml-details">
+              <summary>Details</summary>
+              <p class="meta">Predicted logS ${row.predicted_logs}. Higher values mean easier dissolving in water.</p>
+              <p class="meta">Brain-entry probability ${row.bbb_probability} (${row.bbb_prediction}).</p>
+              <p class="meta">Lipinski ${row.passes_lipinski ? "pass" : "fail"} · docking-ready ${row.docking_ready ? "yes" : "no"}</p>
+            </details>
+          </article>
+        `;
+      }).join("")}
+    </div>
+    <div class="table-wrap admet-table">
+      <table>
+        <thead>
+          <tr>
+            <th data-score-key="name">Molecule</th>
+            <th>Solubility</th>
+            <th>Brain entry</th>
+            <th>Takeaway</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((row) => {
+            const solubility = solubilityBand(row.predicted_logs);
+            const brain = brainEntry(row);
+            return `
+              <tr>
+                <td>${escapeHtml(row.name)}</td>
+                <td>${admetBadge(solubility.label, solubility.kind)}<div class="meta">logS ${row.predicted_logs}</div></td>
+                <td>${admetBadge(brain.label, brain.kind)}<div class="meta">${Math.round(row.bbb_probability * 100)}%</div></td>
+                <td class="wrap-cell">${escapeHtml(admetTakeaway(row))}</td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+    <details class="ml-details admet-raw-details">
+      <summary>Details</summary>
+      <p class="meta">Raw teaching-model scores. Higher logS means easier dissolving in water. Brain-entry chance is a probability from 0 to 1.</p>
+      <div class="table-wrap">
+        <table class="metrics-table">
+          <thead>
+            <tr>
+              <th>Molecule</th>
+              <th>Predicted logS</th>
+              <th>Brain-entry probability</th>
+              <th>Model class</th>
+              <th>Lipinski</th>
+              <th>Docking-ready</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((row) => `
+              <tr>
+                <td>${escapeHtml(row.name)}</td>
+                <td>${row.predicted_logs}</td>
+                <td>${row.bbb_probability}</td>
+                <td>${row.bbb_prediction}</td>
+                <td>${row.passes_lipinski ? "Pass" : "Fail"}</td>
+                <td>${row.docking_ready ? "Yes" : "No"}</td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  `;
+}
+
 function bindScoreTableControls(root) {
-  const filter = root.querySelector("#score-filter");
+  const filter = root.querySelector(".score-filter");
   if (filter) {
     filter.value = state.scoreFilter;
     filter.onchange = (event) => {
@@ -863,7 +1164,7 @@ function bindScoreTableControls(root) {
       renderScorePanels();
     };
   }
-  const download = root.querySelector("#download-combined-csv");
+  const download = root.querySelector(".download-combined-csv");
   if (download) download.onclick = downloadCombinedCsv;
   root.querySelectorAll("[data-score-key]").forEach((header) => {
     header.onclick = () => {
@@ -877,14 +1178,18 @@ function bindScoreTableControls(root) {
 
 function renderScorePanels() {
   if (!state.scored) return;
-  const html = scoreTableHtml();
-  ["batch-score", "ml-score"].forEach((id) => {
-    const root = document.getElementById(id);
-    if (!root) return;
-    root.hidden = false;
-    root.innerHTML = id === "batch-score" ? `<article class="card"><h2>ML-scored docking shortlist</h2>${html}</article>` : html;
-    bindScoreTableControls(root);
-  });
+  const batchRoot = document.getElementById("batch-score");
+  if (batchRoot) {
+    batchRoot.hidden = false;
+    batchRoot.innerHTML = `<article class="card"><h2>ML-scored docking shortlist</h2>${scoreTableHtml()}</article>`;
+    bindScoreTableControls(batchRoot);
+  }
+  const mlRoot = document.getElementById("ml-score");
+  if (mlRoot) {
+    mlRoot.hidden = false;
+    mlRoot.innerHTML = admetResultsHtml();
+    bindScoreTableControls(mlRoot);
+  }
 }
 
 async function downloadCombinedCsv() {
@@ -903,17 +1208,21 @@ async function downloadCombinedCsv() {
 }
 
 async function scoreCurrentBatch(button, targetId) {
-  if (!state.batch) {
-    showStatus("Screen a batch in Tab 2 first, then score those ligands with the ML models.", "error");
-    const mlRoot = document.getElementById("ml-score");
-    if (mlRoot) {
-      mlRoot.innerHTML = `<p class="muted">No screened batch is loaded yet. Open Batch CSV, screen a file, then return here.</p>`;
-    }
+  if (!batchReadyForMl()) {
+    updateMlPanel();
+    showStatus(
+      targetId === "ml-score"
+        ? "Load the example batch, or screen a CSV in Batch CSV, then run the ADMET check."
+        : "Screen a batch first, then score those ligands.",
+      "error",
+    );
+    const empty = document.getElementById("ml-empty");
+    if (empty && targetId === "ml-score") empty.scrollIntoView({ behavior: "smooth", block: "nearest" });
     return;
   }
-  setBusy(button, true, "Scoring…");
+  setBusy(button, true, "Checking…");
   try {
-    showStatus("Fitting teaching models and scoring the screened batch…");
+    showStatus("Running the quick ADMET check…");
     state.scored = await api("/api/ml/score-batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -924,11 +1233,12 @@ async function scoreCurrentBatch(button, targetId) {
     if (targetId === "batch-score") {
       document.getElementById("batch-score").scrollIntoView({ behavior: "smooth", block: "start" });
     }
-    showStatus(`Scored ${state.scored.n_molecules} ligands with the BBB and solubility models.`, "ok");
+    showStatus(`Checked ${state.scored.n_molecules} molecules for solubility and brain entry.`, "ok");
   } catch (error) {
     showStatus(error.message, "error");
   } finally {
     setBusy(button, false);
+    updateMlPanel();
   }
 }
 
@@ -1504,6 +1814,28 @@ async function showAppVersion() {
   }
 }
 
+document.getElementById("ml-load-example").onclick = (event) => {
+  loadExampleBatch(event.target);
+};
+
+window.addEventListener("resize", () => {
+  if (state.batch && document.getElementById("chem-plot")) {
+    drawScatter(
+      document.getElementById("chem-plot"),
+      state.batch.results.map((row) => ({
+        x: row.molecular_weight,
+        y: row.logp,
+        label: row.name,
+        pass: row.passes_lipinski,
+        detail: `${row.name}<br>MW ${row.molecular_weight} · LogP ${row.logp}`,
+      })),
+      { xlabel: "Molecular weight (Da)", ylabel: "LogP", lipinski: true },
+    );
+  }
+  if (state.pca && document.getElementById("pca-plot")) drawPcaPlot(state.pca);
+});
+
+updateMlPanel();
 showAppVersion();
 
 document.querySelectorAll(".tab").forEach((tab) => {
@@ -1515,9 +1847,10 @@ document.querySelectorAll(".tab").forEach((tab) => {
     document.querySelectorAll(".panel").forEach((panel) => {
       panel.classList.toggle("active", panel.id === `panel-${tab.dataset.tab}`);
     });
-    if (tab.dataset.tab === "ml" && !state.batch) {
-      document.getElementById("ml-score").innerHTML =
-        `<p class="muted">No screened batch is loaded yet. Open Batch CSV, screen a file, then return here.</p>`;
+    if (tab.dataset.tab === "ml") {
+      updateMlPanel();
+      if (state.pca) renderPcaResult(state.pca);
+      if (state.scored) renderScorePanels();
     }
   });
 });
