@@ -2,3 +2,9 @@ rdkit
 requests
 pandas
 matplotlib
+scikit-learn
+fastapi
+uvicorn
+python-multipart
+pytest
+httpx

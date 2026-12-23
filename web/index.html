@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DockAssist — Ligand pre-screener</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <strong>DockAssist</strong>
+        <span>Ligand pre-screening for molecular docking</span>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="single" role="tab" aria-selected="true">Single ligand</button>
+      <button class="tab" data-tab="batch" role="tab" aria-selected="false">Batch CSV</button>
+      <button class="tab" data-tab="ml" role="tab" aria-selected="false">Diversity & ADMET</button>
+    </nav>
+  </header>
+
+  <main>
+    <p class="banner" id="status" hidden></p>
+
+    <section id="panel-single" class="panel active">
+      <div class="intro">
+        <h1>Screen one ligand</h1>
+        <p>Enter a compound name, SMILES, PubChem CID or 4-character PDB ID. DockAssist resolves the structure, calculates RDKit descriptors and applies Lipinski and docking-oriented checks.</p>
+      </div>
+      <form id="single-form" class="card form-row">
+        <label class="grow">
+          Query
+          <input id="single-query" name="query" placeholder="aspirin, CCO, 2244 or 1HSG" autocomplete="off" required />
+        </label>
+        <label>
+          Type
+          <select id="single-type">
+            <option value="">Auto-detect</option>
+            <option value="name">Compound name</option>
+            <option value="smiles">SMILES</option>
+            <option value="cid">PubChem CID</option>
+            <option value="pdb">PDB ID</option>
+          </select>
+        </label>
+        <button type="submit" class="primary">Screen ligand</button>
+      </form>
+      <div id="ligand-choice" class="card" hidden></div>
+      <div id="single-result" hidden></div>
+    </section>
+
+    <section id="panel-batch" class="panel">
+      <div class="intro">
+        <h1>Batch CSV screener</h1>
+        <p>Upload a CSV with an <code>input</code> column. Failed rows are logged, duplicates are removed by canonical SMILES, and passing ligands can be exported as a docking-ready 3D SDF.</p>
+      </div>
+      <div class="card dropzone" id="dropzone">
+        <input id="batch-file" type="file" accept=".csv,text/csv" hidden />
+        <p><strong>Drop a CSV here</strong> or choose a file</p>
+        <div class="actions">
+          <button type="button" id="choose-file">Choose CSV</button>
+          <button type="button" class="primary" id="load-example">Load example ligands</button>
+        </div>
+      </div>
+      <div id="batch-result" hidden></div>
+      <div id="batch-score" hidden></div>
+    </section>
+
+    <section id="panel-ml" class="panel">
+      <div class="intro">
+        <h1>Diversity and ADMET pre-filter</h1>
+        <p>Use chemical-space clustering to pick a diverse docking subset, then score the same screened batch for BBB and solubility. These teaching-model predictions complement docking scores.</p>
+      </div>
+
+      <div class="stack">
+        <article class="card">
+          <h2>Chemical-space diversity</h2>
+          <p class="muted">PCA and K-Means on the screened batch help spot redundant analogues before docking. Run a batch first.</p>
+          <div class="actions">
+            <label>
+              Clusters k
+              <select id="kmeans-k">
+                <option>2</option>
+                <option selected>3</option>
+                <option>4</option>
+                <option>5</option>
+                <option>6</option>
+              </select>
+            </label>
+            <button type="button" class="primary" id="run-pca">Project last batch</button>
+          </div>
+          <div id="pca-result"></div>
+        </article>
+
+        <article class="card">
+          <h2>Batch ADMET pre-filter</h2>
+          <p class="muted">Scores the latest screened batch with one BBB classifier and one solubility model. Screen ligands in Batch CSV first.</p>
+          <div class="actions">
+            <button type="button" class="primary" id="score-screened-batch">Score screened batch</button>
+          </div>
+          <div id="ml-score"></div>
+        </article>
+      </div>
+      <aside class="note" id="ml-note">
+        Predictions use small built-in teaching datasets and complement, rather than replace, docking scores or experimental ADMET.
+      </aside>
+    </section>
+  </main>
+
+  <footer>
+    DockAssist does not perform docking or predict receptor binding. CLI: <code>python DockAssist.py</code>
+  </footer>
+  <div id="tooltip" class="tooltip" hidden></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

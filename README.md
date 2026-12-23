@@ -1,6 +1,6 @@
 # DockAssist
 
-DockAssist is a Python command-line tool for pre-screening small-molecule ligands before molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. It can screen one ligand at a time or a whole CSV of ligands, and plots batches in chemical space..
+DockAssist is a ligand pre-screener for molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. Version 1 keeps the original command-line tool and adds a local web app with batch visualisation, an interactive 3D viewer, 3D SDF export, and docking-oriented diversity and ADMET pre-filters.
 
 ![DockAssist Demo](demo.png)
 
@@ -18,6 +18,9 @@ DockAssist is a Python command-line tool for pre-screening small-molecule ligand
   - duplicates are removed by canonical SMILES
   - results table, error log and summary statistics are saved
 - Chemical-space plot (molecular weight vs logP) with the Lipinski region marked
+- Web app for single-ligand screening, batch CSV upload, 2D depictions and 3D SDF export
+- Interactive 3D viewer for RDKit conformers, with stick, ball-and-stick, spacefill and surface styles
+- Diversity and ADMET tools: PCA/K-Means on a screened batch, plus BBB and solubility pre-filter scores
 
 ## Installation
 
@@ -25,7 +28,9 @@ DockAssist is a Python command-line tool for pre-screening small-molecule ligand
 pip install -r requirements.txt
 ```
 
-## Usage
+## Command-line usage
+
+The CLI is unchanged:
 
 ```bash
 python DockAssist.py
@@ -49,6 +54,8 @@ To run a batch directly:
 python DockAssist.py --batch example_ligands.csv --out results
 ```
 
+The batch plot opens automatically in an interactive terminal. Use `--no-open` or `DOCKASSIST_NO_OPEN=1` to skip that, including in tests and other non-interactive sessions.
+
 ### Batch CSV format
 
 | Column | Required | Meaning |
@@ -57,11 +64,63 @@ python DockAssist.py --batch example_ligands.csv --out results
 | `type` | no | `name`, `smiles` or `cid` (guessed if blank) |
 | `name` | no | Label used in the results table and plot |
 
+## Web app
+
+Start the local server from the repository root:
+
+```bash
+python -m dockassist.app
+```
+
+Then open [http://127.0.0.1:8000](http://127.0.0.1:8000).
+
+Local runs bind to `127.0.0.1:8000`. If `PORT` is set, DockAssist binds to `0.0.0.0` unless `HOST` is provided.
+
+## Deploy on Render
+
+The repository includes a `Dockerfile` and `render.yaml` for Render's free Docker web service.
+
+1. Create a new Render Blueprint or Docker web service from this repository.
+2. Render will build the image, inject `PORT`, and use `/api/health` as the health check.
+3. After the deploy finishes, open the Render URL to use the web app.
+
+To run the same production command locally:
+
+```bash
+PORT=10000 python -m dockassist.app
+```
+
+The web app has three views:
+
+1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
+2. **Batch CSV** — drag-and-drop a CSV or load `example_ligands.csv`, filter the deduplicated table, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
+3. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
+
+If a PDB entry contains several ligands, the web app asks you to choose one.
+
+## Diversity and ADMET pre-filter
+
+These tools reuse the same RDKit descriptors as the screener and keep only the ML steps that help docking preparation:
+
+- `StandardScaler` + PCA and K-Means on the user's screened batch, to spot redundant analogues and pick a diverse subset
+- one leakage-free BBB pipeline: `StandardScaler` + `LogisticRegression` with balanced class weights, fitted on `data/example_bbb.csv`
+- one leakage-free solubility pipeline: `StandardScaler` + `Ridge`, fitted on `data/example_solubility.csv`
+
+After a batch screen, use **Score batch with ML** or **Score screened batch**. DockAssist returns each molecule's Lipinski result, docking-readiness, predicted BBB class and probability, and predicted logS. The shortlist is sortable and filterable, and can be downloaded as CSV.
+
+The BBB labels and logS values are small teaching datasets. They are **not** validated ADMET models.
+
 ## Example batch result
 
 ![Screened ligands in chemical space](chemical_space.png)
 
 In the example set, atorvastatin and itraconazole both fail two of Lipinski's rules, yet both are approved oral drugs. The rules are useful for prioritising compounds, not for ruling them out.
+
+## Tests
+
+```bash
+python -m pytest
+```
 
 ## Origin
 
@@ -73,6 +132,8 @@ The project was created to streamline ligand pre-screening tasks commonly perfor
 
 DockAssist was created to make computational chemistry more accessible. During my studies, I found that many tools and tutorials assumed prior knowledge and were difficult for beginners to approach. DockAssist aims to bridge that gap by providing clear, visual, and educational ligand pre-screening without paywalls or unnecessary complexity.
 
+The V1 web app keeps that teaching aim and uses a small set of MSc Machine Learning methods where they help docking preparation: PCA, K-Means, and leakage-free BBB and solubility pre-filters.
+
 📄 Dissertation:
 https://github.com/benjaminkamya/Undergraduate-Dissertation 
 
@@ -82,12 +143,16 @@ https://github.com/benjaminkamya/Undergraduate-Dissertation
 - RDKit
 - pandas
 - Matplotlib
+- scikit-learn
+- FastAPI
 - PubChem
 - RCSB Protein Data Bank
 
 ## Scientific Limitations
 
 DockAssist is a ligand pre-screening tool. It does **not** perform molecular docking or predict binding affinity, docking scores, binding poses, selectivity, or biological activity.
+
+Batch BBB and logS predictions are teaching-model estimates from physicochemical descriptors. They must not be treated as evidence of target binding, experimental solubility, or clinical performance.
 
 ## License
 

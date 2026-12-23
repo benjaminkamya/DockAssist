@@ -1,0 +1,141 @@
+from io import BytesIO
+
+from fastapi.testclient import TestClient
+
+from dockassist.app import app
+
+
+client = TestClient(app)
+
+
+def test_health_and_homepage():
+    health = client.get("/api/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    home = client.get("/")
+    assert home.status_code == 200
+    assert "DockAssist" in home.text
+    assert "Diversity & ADMET" in home.text
+    assert "3Dmol" in home.text or "3dmol" in home.text.lower()
+
+
+def test_screen_smiles_returns_svg_and_descriptors():
+    response = client.post("/api/screen", json={"query": "CCO", "type": "smiles"})
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ligand"]["smiles"]
+    assert "<svg" in payload["svg"]
+    assert payload["descriptors"]["heavy_atoms"] >= 2
+    assert payload["lipinski"]["passes"] is True
+
+
+def test_screen_rejects_invalid_smiles():
+    typed = client.post("/api/screen", json={"query": "C1=CC=CC=C1C(", "type": "smiles"})
+    assert typed.status_code == 400
+    assert "SMILES" in typed.json()["detail"]
+    auto = client.post("/api/screen", json={"query": "C1=CC=CC=C1C("})
+    assert auto.status_code == 400
+    assert "SMILES" in auto.json()["detail"]
+
+
+def test_sdf_endpoint_returns_molfile():
+    posted = client.post("/api/sdf", json={"smiles": "CCO", "name": "ethanol"})
+    assert posted.status_code == 200
+    assert "$$$$" in posted.text
+    assert "V2000" in posted.text or "V3000" in posted.text
+    fetched = client.get("/api/sdf", params={"smiles": "CCO", "name": "ethanol"})
+    assert fetched.status_code == 200
+    assert "V2000" in fetched.text or "V3000" in fetched.text
+
+
+def test_batch_upload_and_exports():
+    csv_text = (
+        "input,type,name\n"
+        "CCO,smiles,Ethanol\n"
+        "CC(=O)OC1=CC=CC=C1C(=O)O,smiles,Aspirin\n"
+        "C1=CC=CC=C1C(,smiles,Broken\n"
+        "CCO,smiles,Ethanol again\n"
+    )
+    response = client.post(
+        "/api/batch",
+        files={"file": ("ligands.csv", BytesIO(csv_text.encode()), "text/csv")},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["summary"]["screened"] == 2
+    assert payload["summary"]["skipped"] == 1
+    assert payload["summary"]["duplicates_removed"] == 1
+
+    csv_export = client.post("/api/batch/export/csv", json={"molecules": payload["results"]})
+    assert csv_export.status_code == 200
+    assert "Aspirin" in csv_export.text
+
+    sdf_export = client.post("/api/batch/export/sdf", json={"molecules": payload["results"]})
+    assert sdf_export.status_code == 200
+    assert sdf_export.text.count("$$$$") == 2
+
+
+def test_pca_endpoint():
+    response = client.post("/api/ml/pca", json={
+        "smiles": ["CCO", "c1ccccc1", "CC(=O)O", "CCN"],
+        "names": ["ethanol", "benzene", "acetic", "ethylamine"],
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["points"]) == 4
+    assert "pc1" in payload["explained_variance_ratio"]
+    assert payload["kmeans"]["k"] == 3
+    assert "silhouette" in payload["kmeans"]
+
+
+def test_score_batch_endpoint_returns_bbb_and_logs():
+    response = client.post("/api/ml/score-batch", json={
+        "molecules": [
+            {"name": "Aspirin", "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O"},
+            {"name": "Caffeine", "smiles": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C"},
+            {"name": "Broken", "smiles": "C1=CC=CC=C1C("},
+        ]
+    })
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["n_molecules"] == 2
+    assert payload["errors"]
+    assert payload["bbb_model"] == "logistic_regression"
+    assert payload["solubility_model"] == "ridge"
+    row = payload["results"][0]
+    assert row["bbb_prediction"] in {"BBB+", "BBB-"}
+    assert 0 <= row["bbb_probability"] <= 1
+    assert "predicted_logs" in row
+    assert "passes_lipinski" in row
+    assert "docking_ready" in row
+    assert any("teaching" in note.lower() or "admet" in note.lower() for note in payload["notes"])
+
+
+def test_score_batch_rejects_empty_and_invalid_molecules():
+    empty = client.post("/api/ml/score-batch", json={"molecules": []})
+    assert empty.status_code == 400
+    invalid_only = client.post("/api/ml/score-batch", json={
+        "molecules": [{"name": "Broken", "smiles": "not-a-smiles-$$$"}],
+    })
+    assert invalid_only.status_code == 400
+
+
+def test_score_batch_csv_export():
+    body = {
+        "molecules": [
+            {"name": "Aspirin", "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O"},
+            {"name": "Ibuprofen", "smiles": "CC(C)Cc1ccc(C(C)C(=O)O)cc1"},
+        ]
+    }
+    scored = client.post("/api/ml/score-batch", json=body)
+    assert scored.status_code == 200
+    exported = client.post("/api/ml/score-batch/export", json=body)
+    assert exported.status_code == 200
+    assert "bbb_prediction" in exported.text
+    assert "predicted_logs" in exported.text
+    assert "Aspirin" in exported.text
+
+
+def test_removed_coursework_endpoints_are_gone():
+    assert client.post("/api/ml/classify-json", json={"use_example": True}).status_code == 404
+    assert client.get("/api/ml/example").status_code == 404
