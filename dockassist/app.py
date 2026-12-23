@@ -1,4 +1,4 @@
-"""FastAPI web application for DockAssist V1."""
+"""FastAPI web application for DockAssist v2.0.0."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from dockassist import __version__
 from dockassist.batch import (
     batch_summary,
     deduplicate_results,
@@ -38,7 +39,7 @@ EXAMPLE_LIGANDS = ROOT / "example_ligands.csv"
 app = FastAPI(
     title="DockAssist",
     description="Ligand pre-screening, 3D export and leakage-free ML exploration.",
-    version="1.0.0",
+    version=__version__,
 )
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 
@@ -80,7 +81,7 @@ def index() -> FileResponse:
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"status": "ok", "app": "DockAssist", "version": "1.0.0"}
+    return {"status": "ok", "app": "DockAssist", "version": __version__}
 
 
 @app.post("/api/screen")

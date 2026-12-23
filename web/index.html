@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>DockAssist — Ligand pre-screener</title>
+  <title>DockAssist v2.0.0 — Ligand pre-screener</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/static/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/3dmol@2.4.2/build/3Dmol-min.js" defer></script>
@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
       <div>
-        <strong>DockAssist</strong>
+        <strong>DockAssist <span class="version-badge" id="version-badge">v2.0.0</span></strong>
         <span>Ligand pre-screening for molecular docking</span>
       </div>
     </div>
@@ -112,7 +112,7 @@
   </main>
 
   <footer>
-    DockAssist does not perform docking or predict receptor binding. CLI: <code>python DockAssist.py</code>
+    DockAssist <span id="footer-version">v2.0.0</span> does not perform docking or predict receptor binding. CLI: <code>python DockAssist.py</code>
   </footer>
   <div id="tooltip" class="tooltip" hidden></div>
   <script src="/static/app.js"></script>

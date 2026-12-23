@@ -12,9 +12,11 @@ def test_health_and_homepage():
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
+    assert health.json()["version"] == "2.0.0"
     home = client.get("/")
     assert home.status_code == 200
     assert "DockAssist" in home.text
+    assert "v2.0.0" in home.text
     assert "Diversity & ADMET" in home.text
     assert "3Dmol" in home.text or "3dmol" in home.text.lower()
 
