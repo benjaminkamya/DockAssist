@@ -19,6 +19,12 @@ def test_health_and_homepage():
     assert "DockAssist" in home.text
     assert "v2.0.0" in home.text
     assert "Diversity & ADMET" in home.text
+    assert "Load example batch" in home.text
+    assert "Group similar molecules" in home.text
+    assert "Find similar groups" in home.text
+    assert "Quick ADMET check" in home.text
+    assert "Run ADMET check" in home.text
+    assert "teaching-model estimates" in home.text
     assert "3Dmol" in home.text or "3dmol" in home.text.lower()
     assert 'id="batch-file"' in home.text
     assert 'id="choose-file"' in home.text

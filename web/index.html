@@ -109,41 +109,51 @@
 
     <section id="panel-ml" class="panel">
       <div class="intro">
-        <h1>Diversity and ADMET pre-filter</h1>
-        <p>Use chemical-space clustering to pick a diverse docking subset, then score the same screened batch for BBB and solubility. These teaching-model predictions complement docking scores.</p>
+        <h1>Diversity and ADMET</h1>
+        <p>Group similar molecules so you do not waste docking time on near-duplicates, then run a quick check for water solubility and brain entry.</p>
       </div>
 
-      <div class="stack">
+      <div id="ml-empty" class="card ml-empty">
+        <h2>Load a screened batch first</h2>
+        <p>These checks use ligands you have already screened. Load the built-in example in one click, or upload your own CSV in Batch CSV.</p>
+        <div class="actions">
+          <button type="button" class="primary" id="ml-load-example">Load example batch</button>
+        </div>
+      </div>
+      <p class="muted" id="ml-batch-status" hidden></p>
+
+      <div class="stack" id="ml-tools" hidden>
         <article class="card">
-          <h2>Chemical-space diversity</h2>
-          <p class="muted">PCA and K-Means on the screened batch help spot redundant analogues before docking. Run a batch first.</p>
+          <h2>Group similar molecules</h2>
+          <p class="muted">This groups similar molecules so you do not waste time docking near-duplicates.</p>
           <div class="actions">
             <label>
-              Clusters k
+              Groups
               <select id="kmeans-k">
-                <option>2</option>
-                <option selected>3</option>
-                <option>4</option>
-                <option>5</option>
-                <option>6</option>
+                <option value="2">2</option>
+                <option value="3" selected>3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
               </select>
             </label>
-            <button type="button" class="primary" id="run-pca">Project last batch</button>
+            <button type="button" class="primary" id="run-pca">Find similar groups</button>
           </div>
+          <p class="muted file-hint">Leave Groups as is and DockAssist will pick a clear split for this batch.</p>
           <div id="pca-result"></div>
         </article>
 
         <article class="card">
-          <h2>Batch ADMET pre-filter</h2>
-          <p class="muted">Scores the latest screened batch with one BBB classifier and one solubility model. Screen ligands in Batch CSV first.</p>
+          <h2>Quick ADMET check</h2>
+          <p class="muted">A rough check for whether each molecule is likely to dissolve in water and cross into the brain.</p>
           <div class="actions">
-            <button type="button" class="primary" id="score-screened-batch">Score screened batch</button>
+            <button type="button" class="primary" id="score-screened-batch">Run ADMET check</button>
           </div>
           <div id="ml-score"></div>
         </article>
       </div>
       <aside class="note" id="ml-note">
-        Predictions use small built-in teaching datasets and complement, rather than replace, docking scores or experimental ADMET.
+        These are quick teaching-model estimates to guide pre-docking selection, not lab measurements or docking scores.
       </aside>
     </section>
   </main>

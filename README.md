@@ -96,7 +96,7 @@ The web app has four views:
 1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, read why any docking flags triggered, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
 2. **Batch CSV** — drag-and-drop a CSV, choose a file on desktop or mobile, or load `example_ligands.csv`, filter the deduplicated table, inspect which docking flags triggered and why, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
 3. **Protein & Complex Validation** — load a PDB ID or `.pdb` file and follow a short checklist: pick a structure, note gaps, strip extra molecules, handle waters, add hydrogens, find the pocket, set a Vina/Smina box, and optionally check a candidate ligand. Status badges read Ready, Needs Prep or Note. This is prep guidance, not a docking score.
-4. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
+4. **Diversity & ADMET** — load a screened batch or the built-in example, group similar molecules so you can pick one starter ligand per group, then run a quick solubility and brain-entry check. Raw PCA and model scores stay under Details.
 
 If a PDB entry contains several ligands, the web app asks you to choose one.
 
@@ -108,7 +108,7 @@ These tools reuse the same RDKit descriptors as the screener and keep only the M
 - one leakage-free BBB pipeline: `StandardScaler` + `LogisticRegression` with balanced class weights, fitted on `data/example_bbb.csv`
 - one leakage-free solubility pipeline: `StandardScaler` + `Ridge`, fitted on `data/example_solubility.csv`
 
-After a batch screen, use **Score batch with ML** or **Score screened batch**. DockAssist returns each molecule's Lipinski result, docking-readiness, predicted BBB class and probability, and predicted logS. The shortlist is sortable and filterable, and can be downloaded as CSV.
+If no batch is loaded, **Diversity & ADMET** offers **Load example batch**. After a batch screen, use **Find similar groups** to cluster the ligands and **Run ADMET check** for solubility and brain-entry badges. DockAssist still returns each molecule's Lipinski result, docking-readiness, predicted BBB class and probability, and predicted logS. The shortlist can be downloaded as CSV.
 
 The BBB labels and logS values are small teaching datasets. They are **not** validated ADMET models.
 
