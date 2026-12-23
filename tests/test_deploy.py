@@ -10,6 +10,7 @@ def test_health_check_path_is_available():
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.json()["version"] == "2.0.0"
 
 
 def test_resolve_bind_defaults_to_localhost(monkeypatch):

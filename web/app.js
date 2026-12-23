@@ -793,6 +793,23 @@ document.getElementById("score-screened-batch").onclick = (event) => {
   scoreCurrentBatch(event.target, "ml-score");
 };
 
+async function showAppVersion() {
+  try {
+    const health = await api("/api/health");
+    const label = health.version ? `v${health.version}` : "";
+    if (!label) return;
+    const badgeEl = document.getElementById("version-badge");
+    const footerEl = document.getElementById("footer-version");
+    if (badgeEl) badgeEl.textContent = label;
+    if (footerEl) footerEl.textContent = label;
+    document.title = `DockAssist ${label} — Ligand pre-screener`;
+  } catch (_error) {
+    // Keep the static v2.0.0 labels if the health check is unavailable.
+  }
+}
+
+showAppVersion();
+
 document.querySelectorAll(".tab").forEach((tab) => {
   tab.addEventListener("click", () => {
     document.querySelectorAll(".tab").forEach((item) => {

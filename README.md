@@ -1,6 +1,6 @@
 # DockAssist
 
-DockAssist is a ligand pre-screener for molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. Version 1 keeps the original command-line tool and adds a local web app with batch visualisation, an interactive 3D viewer, 3D SDF export, and docking-oriented diversity and ADMET pre-filters.
+DockAssist is a ligand pre-screener for molecular docking. It supports compound names, SMILES, PubChem CIDs and PDB structure IDs, calculates molecular descriptors using RDKit, evaluates Lipinski's Rule of Five, and provides a ligand-level assessment. Version 2.0.0 keeps the original command-line tool and adds a local web app with batch visualisation, an interactive 3D viewer, 3D SDF export, and docking-oriented diversity and ADMET pre-filters.
 
 ![DockAssist Demo](demo.png)
 
@@ -132,7 +132,7 @@ The project was created to streamline ligand pre-screening tasks commonly perfor
 
 DockAssist was created to make computational chemistry more accessible. During my studies, I found that many tools and tutorials assumed prior knowledge and were difficult for beginners to approach. DockAssist aims to bridge that gap by providing clear, visual, and educational ligand pre-screening without paywalls or unnecessary complexity.
 
-The V1 web app keeps that teaching aim and uses a small set of MSc Machine Learning methods where they help docking preparation: PCA, K-Means, and leakage-free BBB and solubility pre-filters.
+The v2.0.0 web app keeps that teaching aim and uses a small set of MSc Machine Learning methods where they help docking preparation: PCA, K-Means, and leakage-free BBB and solubility pre-filters.
 
 📄 Dissertation:
 https://github.com/benjaminkamya/Undergraduate-Dissertation 

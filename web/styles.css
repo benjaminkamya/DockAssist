@@ -36,8 +36,20 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.92em; }
   z-index: 10;
 }
 .brand { display: flex; gap: 12px; align-items: center; }
-.brand strong { display: block; font-size: 1.05rem; }
+.brand strong { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; }
 .brand span { color: var(--muted); font-size: 0.85rem; }
+.brand .version-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 8px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 .mark {
   width: 34px; height: 34px; border-radius: 10px;
   background: linear-gradient(135deg, var(--blue), #6aa6ea);
