@@ -17,6 +17,7 @@ function showStatus(message, kind = "") {
   statusEl.hidden = !message;
   statusEl.textContent = message || "";
   statusEl.className = `banner ${kind}`.trim();
+  if (message) statusEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 function setBusy(button, busy, label) {
@@ -51,8 +52,16 @@ function downloadBlob(blob, filename) {
   URL.revokeObjectURL(url);
 }
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 function badge(text, pass) {
-  return `<span class="badge ${pass ? "pass" : "fail"}">${text}</span>`;
+  return `<span class="badge ${pass ? "pass" : "fail"}">${escapeHtml(text)}</span>`;
 }
 
 function metricCards(descriptors) {
@@ -73,8 +82,91 @@ function metricCards(descriptors) {
 
 function ruleList(rules) {
   return rules.map((rule) =>
-    `<div class="rule"><span>${rule.label}</span><strong>${rule.passed ? "PASS" : "FAIL"}</strong></div>`
+    `<div class="rule"><span>${escapeHtml(rule.label)}</span><strong>${rule.passed ? "PASS" : "FAIL"}</strong></div>`
   ).join("");
+}
+
+function dockingRuleList(rules) {
+  return (rules || []).map((rule) => `
+    <div class="rule docking-rule ${rule.passed ? "pass" : "fail"}">
+      <div class="rule-head">
+        <span>${escapeHtml(rule.label)}</span>
+        <strong>${rule.passed ? "PASS" : "FAIL"}</strong>
+      </div>
+      <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+      <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+    </div>
+  `).join("");
+}
+
+function failedDockingPanel(docking) {
+  const failed = docking.failed || (docking.rules || []).filter((rule) => !rule.passed);
+  if (!failed.length) {
+    return `<p class="flag-ok">All docking-oriented checks passed. These filters flag ligand properties that commonly complicate pose sampling, pocket fit, or desolvation; they do not predict binding.</p>`;
+  }
+  return `
+    <section class="flag-panel" aria-live="polite">
+      <h3>Why these docking flags triggered</h3>
+      <p class="muted">Each failed check shows the measured value against the docking threshold and why that property matters before docking.</p>
+      ${failed.map((rule) => `
+        <article class="flag-item">
+          <div class="rule-head">
+            <strong>${escapeHtml(rule.label)}</strong>
+            ${badge("FAIL", false)}
+          </div>
+          <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+          <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+        </article>
+      `).join("")}
+    </section>
+  `;
+}
+
+function batchFlagCell(row) {
+  const rules = row.docking_rules || [];
+  const failed = rules.filter((rule) => !rule.passed);
+  if (!failed.length) {
+    return `<div class="flag-cell">${badge("No flags", true)}</div>`;
+  }
+  return `
+    <div class="flag-cell">
+      <div class="flag-badges">
+        ${failed.map((rule) => badge(rule.label, false)).join("")}
+      </div>
+      <details class="flag-details">
+        <summary>${failed.length} flag${failed.length === 1 ? "" : "s"} · why they matter</summary>
+        ${failed.map((rule) => `
+          <article class="flag-item">
+            <strong>${escapeHtml(rule.label)}</strong>
+            <p class="rule-measure">${escapeHtml(rule.comparison || "")}</p>
+            <p class="rule-why">${escapeHtml(rule.explanation || "")}</p>
+          </article>
+        `).join("")}
+      </details>
+    </div>
+  `;
+}
+
+function batchCards(rows) {
+  return `
+    <div class="batch-cards">
+      ${rows.map((row) => `
+        <article class="batch-card">
+          <strong class="batch-card-name">${escapeHtml(row.name)}</strong>
+          <div class="batch-card-head">
+            <div class="thumb">${row.svg || ""}</div>
+            <div>
+              <p class="meta">MW ${row.molecular_weight} · LogP ${row.logp} · TPSA ${row.tpsa}</p>
+              <p class="meta">Lipinski ${row.passes_lipinski ? "Pass" : "Fail"} (${row.lipinski_violations})</p>
+            </div>
+          </div>
+          ${batchFlagCell(row)}
+          <p class="smiles">${escapeHtml(row.smiles)}</p>
+          <button type="button" class="row-action" data-view3d="${escapeHtml(row.smiles)}" data-name="${escapeHtml(row.name)}">View 3D</button>
+        </article>
+      `).join("")}
+    </div>
+  `;
 }
 
 function viewerMarkup(id, title) {
@@ -196,12 +288,13 @@ function renderSingle(report) {
             ${badge(report.lipinski.passes ? "Lipinski pass" : "Lipinski fail", report.lipinski.passes)}
             ${badge(report.docking.flags === 0 ? "No docking flags" : report.docking.flags + " docking flags", report.docking.flags === 0)}
           </div>
+          ${failedDockingPanel(report.docking)}
           <button class="primary" id="download-sdf">Download 3D SDF</button>
       </div>
       ${metricCards(report.descriptors)}
       <div class="rules">
         <div><h3>Lipinski rules</h3>${ruleList(report.lipinski.rules)}</div>
-        <div><h3>Docking-oriented checks</h3>${ruleList(report.docking.rules)}</div>
+        <div><h3>Docking-oriented checks</h3>${dockingRuleList(report.docking.rules)}</div>
       </div>
       <p class="note">${report.limitation}</p>
     </article>
@@ -315,7 +408,8 @@ function renderBatch() {
           <button type="button" class="primary" id="score-batch">Score batch with ML</button>
         </div>
       </div>
-      <div class="table-wrap">
+      ${batchCards(rows)}
+      <div class="table-wrap batch-table">
         <table>
           <thead>
             <tr>
@@ -334,14 +428,14 @@ function renderBatch() {
             ${rows.map((row) => `
               <tr>
                 <td class="thumb">${row.svg || ""}</td>
-                <td>${row.name}</td>
+                <td>${escapeHtml(row.name)}</td>
                 <td>${row.molecular_weight}</td>
                 <td>${row.logp}</td>
                 <td>${row.tpsa}</td>
                 <td>${row.passes_lipinski ? "Pass" : "Fail"} (${row.lipinski_violations})</td>
-                <td>${row.docking_flags}</td>
-                <td class="smiles">${row.smiles}</td>
-                <td><button type="button" class="row-action" data-view3d="${row.smiles}" data-name="${row.name}">View 3D</button></td>
+                <td>${batchFlagCell(row)}</td>
+                <td class="smiles">${escapeHtml(row.smiles)}</td>
+                <td><button type="button" class="row-action" data-view3d="${escapeHtml(row.smiles)}" data-name="${escapeHtml(row.name)}">View 3D</button></td>
               </tr>
             `).join("")}
           </tbody>
@@ -409,14 +503,59 @@ function renderBatch() {
   if (state.scored) renderScorePanels();
 }
 
+const CSV_EXTENSIONS = /\.(csv|txt)$/i;
+const CSV_MIME_TYPES = new Set([
+  "",
+  "text/csv",
+  "text/plain",
+  "text/comma-separated-values",
+  "application/csv",
+  "application/vnd.ms-excel",
+  "application/octet-stream",
+]);
+
+function csvUploadError(file) {
+  if (!file) return "No file was selected. Choose a .csv file and try again.";
+  if (!file.size) return "The selected file is empty. Choose a CSV with an input column.";
+  const name = file.name || "";
+  const type = (file.type || "").toLowerCase();
+  const looksLikeCsv = CSV_EXTENSIONS.test(name) || CSV_MIME_TYPES.has(type) || type.includes("csv");
+  if (!looksLikeCsv && name.includes(".")) {
+    return `"${name}" does not look like a CSV file. Choose a .csv file with an input column.`;
+  }
+  return "";
+}
+
+function setFilePickerBusy(busy) {
+  const picker = document.getElementById("choose-file");
+  const input = document.getElementById("batch-file");
+  if (picker) picker.classList.toggle("busy", busy);
+  if (input) input.disabled = busy;
+}
+
 async function runBatch(file) {
-  showStatus("Screening batch… this can take a moment if names need PubChem lookups.");
+  const problem = csvUploadError(file);
+  if (problem) throw new Error(problem);
+  const label = file.name ? ` ${file.name}` : "";
+  showStatus(`Screening batch${label}… this can take a moment if names need PubChem lookups.`);
   const body = new FormData();
-  body.append("file", file);
+  body.append("file", file, file.name || "ligands.csv");
   state.batch = await api("/api/batch", { method: "POST", body });
   state.scored = null;
   renderBatch();
   showStatus(`Screened ${state.batch.summary.screened} unique ligands.`, "ok");
+}
+
+async function handleBatchFile(file, input) {
+  if (input) input.value = "";
+  setFilePickerBusy(true);
+  try {
+    await runBatch(file);
+  } catch (error) {
+    showStatus(error.message || "Could not upload the CSV file.", "error");
+  } finally {
+    setFilePickerBusy(false);
+  }
 }
 
 async function exportCsv() {
@@ -445,12 +584,14 @@ async function exportSdf() {
 }
 
 const dropzone = document.getElementById("dropzone");
-document.getElementById("choose-file").onclick = () => document.getElementById("batch-file").click();
-document.getElementById("batch-file").onchange = async (event) => {
-  const file = event.target.files[0];
-  if (!file) return;
-  try { await runBatch(file); } catch (error) { showStatus(error.message, "error"); }
-};
+document.getElementById("batch-file").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  await handleBatchFile(file, input);
+});
+document.getElementById("batch-file").addEventListener("cancel", () => {
+  showStatus("No file was selected. Choose a .csv file and try again.", "error");
+});
 document.getElementById("load-example").onclick = async (event) => {
   setBusy(event.target, true, "Loading…");
   try {
@@ -479,8 +620,7 @@ document.getElementById("load-example").onclick = async (event) => {
 });
 dropzone.addEventListener("drop", async (event) => {
   const file = event.dataTransfer.files[0];
-  if (!file) return;
-  try { await runBatch(file); } catch (error) { showStatus(error.message, "error"); }
+  await handleBatchFile(file);
 });
 
 function drawScatter(canvas, points, options) {

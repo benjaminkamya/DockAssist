@@ -23,6 +23,7 @@ from dockassist.conformer import mol_svg, mol_to_sdf, molecules_to_sdf
 from dockassist.core import (
     LigandChoiceRequired,
     detect_input_type,
+    docking_rule_results,
     list_pdb_ligands,
     resolve_ligand,
     screen_report,
@@ -160,6 +161,7 @@ def _batch_payload(table) -> dict:
     for record in records:
         record["passes_lipinski"] = bool(record["passes_lipinski"])
         record["svg"] = mol_svg(record["smiles"], width=180, height=120)
+        record["docking_rules"] = docking_rule_results(record)
     return {
         "summary": batch_summary(table, results, errors, duplicates),
         "results": records,
@@ -168,11 +170,25 @@ def _batch_payload(table) -> dict:
     }
 
 
+def _read_uploaded_csv(raw: bytes):
+    if not raw or not raw.strip():
+        raise ValueError("The uploaded CSV file is empty.")
+    last_error = None
+    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError as error:
+            last_error = error
+            continue
+        return pd.read_csv(BytesIO(text.encode("utf-8")), dtype=str).fillna("")
+    raise ValueError("Could not decode the CSV file as text.") from last_error
+
+
 @app.post("/api/batch")
 async def api_batch(file: UploadFile = File(...)) -> dict:
     try:
         raw = await file.read()
-        table = pd.read_csv(BytesIO(raw), dtype=str).fillna("")
+        table = _read_uploaded_csv(raw)
         table = prepare_batch_table(table)
         return _batch_payload(table)
     except ValueError as error:
@@ -197,7 +213,7 @@ def api_batch_export_csv(payload: BatchExportRequest) -> Response:
     if not payload.molecules:
         raise _http_error(ValueError("No screened molecules to export."))
     frame = pd.DataFrame(payload.molecules)
-    drop = [column for column in ("svg",) if column in frame.columns]
+    drop = [column for column in ("svg", "docking_rules") if column in frame.columns]
     csv_text = frame.drop(columns=drop).to_csv(index=False)
     return Response(
         content=csv_text,

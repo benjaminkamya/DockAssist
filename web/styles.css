@@ -55,7 +55,7 @@ code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 0.92em; }
   background: linear-gradient(135deg, var(--blue), #6aa6ea);
 }
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; }
-.tab, button, .primary {
+.tab, button, .primary, .file-button {
   border: 1px solid var(--line);
   background: white;
   color: var(--ink);
@@ -97,6 +97,37 @@ input, select {
 }
 .dropzone { text-align: center; border-style: dashed; }
 .dropzone.drag { background: var(--blue-soft); border-color: var(--blue); }
+.dropzone .actions { justify-content: center; }
+.file-button {
+  position: relative;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  overflow: hidden;
+  min-height: 40px;
+  color: var(--ink);
+  font-size: inherit;
+}
+.file-button input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 100px;
+  background: transparent;
+}
+.file-button.busy {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.file-hint { margin: 12px 0 0; font-size: 0.85rem; }
 .banner {
   padding: 12px 14px;
   border-radius: 12px;
@@ -182,11 +213,94 @@ input, select {
 .badge.fail { background: #fdecec; color: var(--fail); border-color: #f3c6c2; }
 .rules { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .rule { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 0.92rem; }
+.rule.docking-rule {
+  display: grid;
+  gap: 4px;
+  padding: 10px 0;
+}
+.rule-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.rule.docking-rule.fail strong { color: var(--fail); }
+.rule.docking-rule.pass strong { color: var(--pass); }
+.rule-measure, .rule-why {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: var(--muted);
+  white-space: normal;
+}
+.rule.docking-rule.fail .rule-why { color: var(--ink); }
+.flag-panel {
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid #f3c6c2;
+  border-radius: 12px;
+  background: #fdecec;
+}
+.flag-panel h3 { margin: 0 0 6px; font-size: 1rem; color: var(--fail); }
+.flag-panel .muted { margin: 0 0 10px; }
+.flag-item {
+  padding: 8px 0;
+  border-top: 1px solid #f3c6c2;
+}
+.flag-item:first-of-type { border-top: 0; padding-top: 0; }
+.flag-ok {
+  margin: 0 0 14px;
+  color: var(--pass);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+.flag-cell {
+  white-space: normal;
+  min-width: 220px;
+  max-width: 340px;
+}
+.batch-cards { display: none; }
+.batch-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+.batch-card-name { font-size: 1.05rem; }
+.batch-card-head {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+.batch-card .meta { margin: 0; }
+.batch-card .flag-cell {
+  min-width: 0;
+  max-width: none;
+}
+.flag-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.flag-badges .badge { white-space: normal; }
+.flag-details summary {
+  cursor: pointer;
+  color: var(--fail);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.flag-details .flag-item { border-top-color: var(--line); }
 
 .toolbar { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
 .table-wrap { overflow: auto; max-height: 460px; max-width: 100%; border: 1px solid var(--line); border-radius: 12px; }
+.batch-table { max-height: none; }
 table { width: 100%; border-collapse: collapse; font-size: 0.9rem; background: white; }
 th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+td .flag-cell, td .flag-cell * { white-space: normal; }
 th { position: sticky; top: 0; background: #f7f6f2; cursor: pointer; }
 .thumb { width: 72px; height: 48px; }
 .thumb svg { width: 72px; height: 48px; }
@@ -243,4 +357,8 @@ footer {
   .topbar { display: flex; flex-direction: column; align-items: stretch; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .viewer-canvas { height: 280px; }
+  .flag-cell { min-width: 160px; max-width: none; }
+  .flag-panel, .flag-details { font-size: 0.92rem; }
+  .batch-table { display: none; }
+  .batch-cards { display: grid; gap: 12px; }
 }

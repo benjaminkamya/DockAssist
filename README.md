@@ -10,7 +10,7 @@ DockAssist is a ligand pre-screener for molecular docking. It supports compound 
 - Automatic ligand retrieval from PubChem and the RCSB Protein Data Bank
 - Molecular descriptor calculation
 - Lipinski's Rule of Five assessment
-- Docking-oriented physicochemical screening
+- Docking-oriented physicochemical screening, with each flag reporting the measured value, the threshold, and why the property matters for docking
 - PDB structure metadata retrieval
 - Human-readable terminal reports
 - Batch screening of a CSV of ligands, with data cleaning:
@@ -92,8 +92,8 @@ PORT=10000 python -m dockassist.app
 
 The web app has three views:
 
-1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
-2. **Batch CSV** — drag-and-drop a CSV or load `example_ligands.csv`, filter the deduplicated table, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
+1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, read why any docking flags triggered, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
+2. **Batch CSV** — drag-and-drop a CSV, choose a file on desktop or mobile, or load `example_ligands.csv`, filter the deduplicated table, inspect which docking flags triggered and why, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
 3. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
 
 If a PDB entry contains several ligands, the web app asks you to choose one.
