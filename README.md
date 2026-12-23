@@ -21,6 +21,7 @@ DockAssist is a ligand pre-screener for molecular docking. It supports compound 
 - Web app for single-ligand screening, batch CSV upload, 2D depictions and 3D SDF export
 - Interactive 3D viewer for RDKit conformers, with stick, ball-and-stick, spacefill and surface styles
 - Diversity and ADMET tools: PCA/K-Means on a screened batch, plus BBB and solubility pre-filter scores
+- Protein and complex validation: a short pre-docking checklist for receptor quality, pocket location, search-box settings and optional ligand prep notes
 
 ## Installation
 
@@ -90,11 +91,12 @@ To run the same production command locally:
 PORT=10000 python -m dockassist.app
 ```
 
-The web app has three views:
+The web app has four views:
 
 1. **Single ligand** — resolve a name, SMILES, CID or PDB ID, inspect the 2D structure and an interactive 3D conformer, review descriptor cards and pass/fail badges, read why any docking flags triggered, then download a 3D SDF generated with RDKit ETKDGv3 and MMFF/UFF optimisation.
 2. **Batch CSV** — drag-and-drop a CSV, choose a file on desktop or mobile, or load `example_ligands.csv`, filter the deduplicated table, inspect which docking flags triggered and why, open a 3D preview for any row, inspect the MW vs LogP plot, and export CSV or a multi-molecule 3D SDF.
-3. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
+3. **Protein & Complex Validation** — load a PDB ID or `.pdb` file and follow a short checklist: pick a structure, note gaps, strip extra molecules, handle waters, add hydrogens, find the pocket, set a Vina/Smina box, and optionally check a candidate ligand. Status badges read Ready, Needs Prep or Note. This is prep guidance, not a docking score.
+4. **Diversity & ADMET** — map the screened batch with PCA and K-Means, then score the same ligands for BBB and solubility before docking.
 
 If a PDB entry contains several ligands, the web app asks you to choose one.
 
@@ -151,6 +153,8 @@ https://github.com/benjaminkamya/Undergraduate-Dissertation
 ## Scientific Limitations
 
 DockAssist is a ligand pre-screening tool. It does **not** perform molecular docking or predict binding affinity, docking scores, binding poses, selectivity, or biological activity.
+
+The Protein & Complex Validation tab is a fast pre-docking checklist. Receptor flags, pocket summaries, suggested search boxes and ligand-fit notes are heuristics to help you prepare a run. They are not docking results.
 
 Batch BBB and logS predictions are teaching-model estimates from physicochemical descriptors. They must not be treated as evidence of target binding, experimental solubility, or clinical performance.
 

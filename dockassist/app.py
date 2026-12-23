@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,6 +18,17 @@ from dockassist.batch import (
     load_batch_table,
     prepare_batch_table,
     screen_batch_table,
+)
+from dockassist.complex import (
+    EXAMPLE_COMPLEXES,
+    cleaned_receptor_pdb,
+    decode_pdb_bytes,
+    list_organic_ligands,
+    parse_pdb,
+    precheck_candidate,
+    select_ligand,
+    validate_complex,
+    validate_pdb_id,
 )
 from dockassist.conformer import mol_svg, mol_to_sdf, molecules_to_sdf
 from dockassist.core import (
@@ -69,6 +80,33 @@ class PcaRequest(BaseModel):
 class ScoreBatchRequest(BaseModel):
     molecules: list[dict] = Field(default_factory=list)
     balanced: bool = True
+
+
+class ComplexValidateRequest(BaseModel):
+    pdb_id: str
+    ligand_code: str | None = None
+    ligand_chain: str | None = None
+    ligand_resseq: int | None = None
+    candidate: str | None = None
+    candidate_type: str | None = None
+
+
+class ComplexPrecheckRequest(BaseModel):
+    pdb_id: str | None = None
+    pdb_text: str | None = None
+    ligand_code: str
+    ligand_chain: str | None = None
+    ligand_resseq: int | None = None
+    candidate: str
+    candidate_type: str | None = None
+
+
+class ComplexCleanRequest(BaseModel):
+    pdb_id: str | None = None
+    pdb_text: str | None = None
+    ligand_code: str | None = None
+    ligand_chain: str | None = None
+    ligand_resseq: int | None = None
 
 
 def _http_error(error: Exception, status: int = 400) -> HTTPException:
@@ -251,6 +289,128 @@ def api_score_batch(payload: ScoreBatchRequest) -> dict:
         raise _http_error(error) from error
     except Exception as error:
         raise _http_error(ValueError(f"Could not score the batch: {error}")) from error
+
+
+@app.get("/api/complex/examples")
+def api_complex_examples() -> dict:
+    return {"examples": EXAMPLE_COMPLEXES}
+
+
+@app.post("/api/complex/validate")
+def api_complex_validate(payload: ComplexValidateRequest) -> dict:
+    try:
+        return validate_pdb_id(
+            payload.pdb_id,
+            ligand_code=payload.ligand_code,
+            ligand_chain=payload.ligand_chain,
+            ligand_resseq=payload.ligand_resseq,
+            candidate=payload.candidate,
+            candidate_type=payload.candidate_type,
+        )
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+@app.post("/api/complex/validate-upload")
+async def api_complex_validate_upload(
+    file: UploadFile = File(...),
+    ligand_code: str | None = Form(None),
+    ligand_chain: str | None = Form(None),
+    ligand_resseq: str | None = Form(None),
+    candidate: str | None = Form(None),
+    candidate_type: str | None = Form(None),
+) -> dict:
+    try:
+        raw = await file.read()
+        text = decode_pdb_bytes(raw)
+        filename = file.filename or "upload.pdb"
+        resseq = None
+        if ligand_resseq not in (None, ""):
+            try:
+                resseq = int(ligand_resseq)
+            except ValueError as error:
+                raise ValueError("Ligand residue number must be an integer.") from error
+        return validate_complex(
+            text,
+            source=f"Uploaded file {filename}",
+            ligand_code=ligand_code or None,
+            ligand_chain=ligand_chain or None,
+            ligand_resseq=resseq,
+            candidate=candidate or None,
+            candidate_type=candidate_type or None,
+        )
+    except ValueError as error:
+        raise _http_error(error) from error
+    except Exception as error:
+        raise _http_error(ValueError(f"Could not read the PDB file: {error}")) from error
+
+
+@app.post("/api/complex/precheck")
+def api_complex_precheck(payload: ComplexPrecheckRequest) -> dict:
+    try:
+        if payload.pdb_text:
+            report = validate_complex(
+                payload.pdb_text,
+                pdb_id=payload.pdb_id,
+                source="Loaded complex",
+                ligand_code=payload.ligand_code,
+                ligand_chain=payload.ligand_chain,
+                ligand_resseq=payload.ligand_resseq,
+            )
+        elif payload.pdb_id:
+            report = validate_pdb_id(
+                payload.pdb_id,
+                ligand_code=payload.ligand_code,
+                ligand_chain=payload.ligand_chain,
+                ligand_resseq=payload.ligand_resseq,
+            )
+        else:
+            raise ValueError("Load a PDB ID or upload a PDB file before pre-checking a ligand.")
+        if not report.get("pocket"):
+            raise ValueError("Choose a bound ligand before pre-checking a candidate against the pocket.")
+        report["precheck"] = precheck_candidate(
+            payload.candidate,
+            report["pocket"],
+            payload.candidate_type,
+        )
+        return report
+    except ValueError as error:
+        raise _http_error(error) from error
+
+
+def _load_complex_text(pdb_id: str | None, pdb_text: str | None) -> tuple[str, str | None]:
+    if pdb_text:
+        return pdb_text, pdb_id
+    if pdb_id:
+        from dockassist.complex import fetch_pdb_text, normalise_pdb_id
+        resolved = normalise_pdb_id(pdb_id)
+        return fetch_pdb_text(resolved), resolved
+    raise ValueError("Load a PDB ID or upload a PDB file first.")
+
+
+@app.post("/api/complex/cleaned")
+def api_complex_cleaned(payload: ComplexCleanRequest) -> Response:
+    try:
+        text, pdb_id = _load_complex_text(payload.pdb_id, payload.pdb_text)
+        parsed = parse_pdb(text, pdb_id=pdb_id)
+        ligands = list_organic_ligands(parsed.atoms)
+        selected = None
+        if payload.ligand_code:
+            selected = select_ligand(
+                ligands,
+                payload.ligand_code,
+                payload.ligand_chain,
+                payload.ligand_resseq,
+            )
+        cleaned = cleaned_receptor_pdb(parsed.pdb_text, selected)
+    except ValueError as error:
+        raise _http_error(error) from error
+    label = (pdb_id or "receptor").lower()
+    return Response(
+        content=cleaned,
+        media_type="chemical/x-pdb",
+        headers={"Content-Disposition": f'attachment; filename="{label}_cleaned_receptor.pdb"'},
+    )
 
 
 @app.post("/api/ml/score-batch/export")
