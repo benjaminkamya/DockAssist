@@ -8,6 +8,9 @@ const state = {
   sortDir: 1,
   filter: "all",
   viewers: {},
+  complex: null,
+  complexBox: null,
+  complexOpenSteps: [],
 };
 
 const statusEl = document.getElementById("status");
@@ -932,6 +935,559 @@ async function scoreCurrentBatch(button, targetId) {
 document.getElementById("score-screened-batch").onclick = (event) => {
   scoreCurrentBatch(event.target, "ml-score");
 };
+
+function statusBadge(status, label) {
+  const kind = status === "pass" ? "pass" : status === "info" ? "note" : "fail";
+  return `<span class="badge ${kind}">${escapeHtml(label)}</span>`;
+}
+
+function pdbUploadError(file) {
+  if (!file) return "No file was selected. Choose a .pdb file and try again.";
+  if (!file.size) return "The selected file is empty. Choose a PDB file with ATOM records.";
+  const name = file.name || "";
+  if (name.includes(".") && !/\.(pdb|ent)$/i.test(name)) {
+    return `"${name}" does not look like a PDB file. Choose a .pdb file.`;
+  }
+  return "";
+}
+
+function setPdbPickerBusy(busy) {
+  const picker = document.getElementById("choose-pdb");
+  const input = document.getElementById("complex-file");
+  if (picker) picker.classList.toggle("busy", busy);
+  if (input) input.disabled = busy;
+}
+
+function boxFromPadding(pocket, padding) {
+  const pad = Math.max(4, Math.min(Number(padding) || 9, 16));
+  const sizeFor = (span) => {
+    let size = Math.min(40, Math.max(16, span + 2 * pad));
+    if (span + 8 > size) size = span + 8;
+    return Math.round(size * 10) / 10;
+  };
+  return {
+    center_x: pocket.box.center_x,
+    center_y: pocket.box.center_y,
+    center_z: pocket.box.center_z,
+    size_x: sizeFor(pocket.native_span.span_x),
+    size_y: sizeFor(pocket.native_span.span_y),
+    size_z: sizeFor(pocket.native_span.span_z),
+    padding: pad,
+  };
+}
+
+function vinaSnippet(box) {
+  return [
+    `center_x = ${box.center_x}`,
+    `center_y = ${box.center_y}`,
+    `center_z = ${box.center_z}`,
+    `size_x = ${box.size_x}`,
+    `size_y = ${box.size_y}`,
+    `size_z = ${box.size_z}`,
+  ].join("\n");
+}
+
+function checklistDetails(report, item) {
+  if (item.id === "select_structure") {
+    const chains = (report.structure.chains || []).map((chain) =>
+      `<span class="chip">Chain ${escapeHtml(chain.chain)} · ${chain.residue_count} residues</span>`
+    ).join("");
+    return `
+      <p class="meta">${escapeHtml(report.title)}</p>
+      <div class="hero-meta">
+        <span class="chip">${escapeHtml(report.method || "Method not listed")}</span>
+        <span class="chip">${report.resolution != null ? report.resolution + " Å" : "Resolution not listed"}</span>
+      </div>
+      <div class="chip-row">${chains || "<span class='chip'>No protein chain found</span>"}</div>
+    `;
+  }
+  if (item.id === "structural_defects") {
+    const missing = (report.flags.find((flag) => flag.id === "missing_residues") || {}).details || {};
+    const residues = (missing.residues || []).slice(0, 12).map((label) => `<span class="chip">${escapeHtml(label)}</span>`).join("");
+    const breaks = (report.chain_breaks || []).slice(0, 8).map((itemBreak) =>
+      `<p class="meta">${escapeHtml(itemBreak.after)} → ${escapeHtml(itemBreak.before)} · ${escapeHtml(itemBreak.reason)}</p>`
+    ).join("");
+    return `
+      ${residues ? `<div class="chip-row">${residues}</div>` : "<p class='meta'>No missing-residue list.</p>"}
+      ${breaks || "<p class='meta'>No chain breaks detected from residue numbering or backbone gaps.</p>"}
+    `;
+  }
+  if (item.id === "strip_molecules") {
+    const details = (report.flags.find((flag) => flag.id === "hetero_groups") || {}).details || {};
+    const ligands = (details.ligands || []).map((code) => `<span class="chip">Ligand ${escapeHtml(code)}</span>`).join("");
+    const additives = (details.additives || []).map((code) => `<span class="chip">Usually remove ${escapeHtml(code)}</span>`).join("");
+    return `
+      <div class="chip-row">${ligands}${additives}</div>
+      <div class="actions" style="margin-top:10px">
+        <button type="button" id="download-cleaned">Download cleaned receptor PDB</button>
+      </div>
+      <p class="meta">The cleaned file keeps protein atoms and the chosen ligand, and removes waters plus other extra molecules. It does not add hydrogens or repair gaps.</p>
+    `;
+  }
+  if (item.id === "waters") {
+    const pocketWaters = (report.waters.pocket || []).map((water) => `<span class="chip">${escapeHtml(water.label)}</span>`).join("");
+    return `
+      <p class="meta">${report.waters.total} total · ${report.waters.pocket_count} near the pocket · ${report.waters.bulk_count} bulk</p>
+      <div class="chip-row">${pocketWaters || "<span class='chip'>No pocket waters highlighted</span>"}</div>
+    `;
+  }
+  if (item.id === "locate_pocket" && report.pocket) {
+    const residues = report.pocket.residues.map((residue) => `<span class="chip">${escapeHtml(residue.label)}</span>`).join("");
+    const composition = report.pocket.composition;
+    return `
+      <div class="chip-row">${residues}</div>
+      <p class="meta">Nearby residues: ${composition.hydrophobic}% greasy, ${composition.polar_uncharged}% polar, ${composition.positively_charged}% positive, ${composition.negatively_charged}% negative, ${composition.aromatic}% aromatic.</p>
+    `;
+  }
+  if (item.id === "box_dimensions" && report.pocket) {
+    const box = state.complexBox || report.pocket.box;
+    return `
+      <div class="box-controls">
+        <label>Padding (Å)<input id="box-padding" type="number" min="4" max="16" step="1" value="${box.padding || 9}" /></label>
+        <label>Size X<input id="box-size-x" type="number" min="8" step="0.5" value="${box.size_x}" /></label>
+        <label>Size Y<input id="box-size-y" type="number" min="8" step="0.5" value="${box.size_y}" /></label>
+        <label>Size Z<input id="box-size-z" type="number" min="8" step="0.5" value="${box.size_z}" /></label>
+      </div>
+      <textarea id="vina-config" class="config-box" readonly>${escapeHtml(vinaSnippet(box))}</textarea>
+      <div class="actions" style="margin-top:10px">
+        <button type="button" id="copy-vina">Copy box settings</button>
+        <button type="button" id="toggle-box">Show box in 3D</button>
+      </div>
+    `;
+  }
+  if (item.id === "ligand_prep") {
+    const pre = report.precheck;
+    return `
+      <form id="candidate-form" class="form-row">
+        <label class="grow">Candidate ligand
+          <input id="candidate-query" placeholder="aspirin or CC(=O)OC1=CC=CC=C1C(=O)O" autocomplete="off" />
+        </label>
+        <button type="submit" class="primary">Check ligand</button>
+      </form>
+      ${pre ? `
+        <p class="meta">${escapeHtml(pre.ligand.name)} · ${escapeHtml(pre.ligand.smiles)}</p>
+        <div class="chip-row">
+          <span class="chip">${Math.round(pre.descriptors.rotatable_bonds)} rotatable bonds</span>
+          <span class="chip">MW ${pre.descriptors.molecular_weight} Da</span>
+          <span class="chip">${Math.round(pre.descriptors.heavy_atoms)} heavy atoms</span>
+          <span class="chip">${pre.prep.minimisation.method || "No"} minimisation</span>
+        </div>
+        <p>${escapeHtml(pre.prep.protonation)}</p>
+        <p>${escapeHtml(pre.prep.minimisation.summary)}</p>
+        <p>${escapeHtml(pre.prep.charges)}</p>
+        ${pre.insights.map((insight) => `<p class="meta"><strong>${escapeHtml(insight.title)}.</strong> ${escapeHtml(insight.detail)}</p>`).join("")}
+        <p class="note">${escapeHtml(pre.limitation)}</p>
+      ` : "<p class='meta'>You can skip this if you only want to inspect the protein.</p>"}
+    `;
+  }
+  return "";
+}
+
+function renderComplex(report) {
+  state.complex = report;
+  if (report.pocket) state.complexBox = { ...report.pocket.box };
+  const root = document.getElementById("complex-result");
+  const choice = document.getElementById("complex-ligand-choice");
+  root.hidden = false;
+  if (report.needs_ligand_choice) {
+    choice.hidden = false;
+    choice.innerHTML = `
+      <h3>Which bound ligand marks the pocket?</h3>
+      <p class="muted">This file has more than one ligand. Pick the one you care about.</p>
+      <div class="choice-list">
+        ${report.ligands.map((ligand) =>
+          `<button type="button" data-code="${escapeHtml(ligand.code)}" data-chain="${escapeHtml(ligand.chain)}" data-resseq="${ligand.resseq}">${escapeHtml(ligand.label)}</button>`
+        ).join("")}
+      </div>
+    `;
+    choice.querySelectorAll("button").forEach((button) => {
+      button.onclick = () => reloadComplex({
+        ligand_code: button.dataset.code,
+        ligand_chain: button.dataset.chain,
+        ligand_resseq: Number(button.dataset.resseq),
+      });
+    });
+  } else {
+    choice.hidden = true;
+    choice.innerHTML = "";
+  }
+
+  const readyCount = (report.checklist || []).filter((item) => item.status === "pass").length;
+  root.innerHTML = `
+    <article class="card">
+      <div class="toolbar">
+        <div>
+          <h2>${escapeHtml(report.pdb_id || "Uploaded structure")}</h2>
+          <p class="meta">${escapeHtml(report.source)} · ${readyCount} of ${report.checklist.length} steps look ready</p>
+        </div>
+        <div class="hero-meta">
+          ${statusBadge(report.flag_count ? "flag" : "pass", report.flag_count ? "Needs Prep" : "Ready")}
+        </div>
+      </div>
+      <div class="complex-viewer viewer-panel">
+        <div class="viewer-toolbar">
+          <strong>3D view</strong>
+          <button type="button" data-complex-view="cartoon">Cartoon</button>
+          <button type="button" data-complex-view="pocket">Pocket</button>
+          <button type="button" data-complex-view="surface">Surface</button>
+          <button type="button" data-complex-reset="true">Reset</button>
+        </div>
+        <div id="complex-viewer" class="viewer-canvas"></div>
+      </div>
+      <div class="checklist">
+        ${report.checklist.map((item) => `
+          <article class="check-item ${item.status}">
+            <div class="check-head">
+              <div>
+                <div class="check-step">Step ${item.step}</div>
+                <h3>${escapeHtml(item.title)}</h3>
+              </div>
+              ${statusBadge(item.status, item.badge)}
+            </div>
+            <p>${escapeHtml(item.summary)}</p>
+            ${item.fix_in_prep_tool ? `<p class="prep-note">Fix this in your prep tool if it applies.</p>` : ""}
+            <details data-step="${item.step}" ${state.complexOpenSteps.includes(item.step) ? "open" : ""}>
+              <summary>More detail</summary>
+              ${checklistDetails(report, item)}
+            </details>
+          </article>
+        `).join("")}
+      </div>
+      <p class="note">${escapeHtml(report.limitation)}</p>
+    </article>
+  `;
+  root.querySelectorAll("details[data-step]").forEach((detail) => {
+    detail.addEventListener("toggle", () => {
+      const step = Number(detail.dataset.step);
+      const open = new Set(state.complexOpenSteps);
+      if (detail.open) open.add(step);
+      else open.delete(step);
+      state.complexOpenSteps = [...open];
+    });
+  });
+  bindComplexResult(report);
+  mountComplexViewer(report);
+}
+
+function currentComplexRequest(extra = {}) {
+  const report = state.complex || {};
+  return {
+    pdb_id: report.pdb_id || null,
+    pdb_text: report.pdb_id ? null : report.pdb_text,
+    ligand_code: report.selected_ligand ? report.selected_ligand.code : extra.ligand_code || null,
+    ligand_chain: report.selected_ligand ? report.selected_ligand.chain : extra.ligand_chain || null,
+    ligand_resseq: report.selected_ligand ? report.selected_ligand.resseq : extra.ligand_resseq || null,
+    ...extra,
+  };
+}
+
+async function reloadComplex(extra = {}) {
+  const report = state.complex;
+  if (!report) return;
+  showStatus("Updating the checklist…");
+  if (report.pdb_id) {
+    state.complex = await api("/api/complex/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pdb_id: report.pdb_id,
+        ligand_code: extra.ligand_code || (report.selected_ligand && report.selected_ligand.code) || null,
+        ligand_chain: extra.ligand_chain || (report.selected_ligand && report.selected_ligand.chain) || null,
+        ligand_resseq: extra.ligand_resseq || (report.selected_ligand && report.selected_ligand.resseq) || null,
+      }),
+    });
+  } else {
+    const body = new FormData();
+    body.append("file", new Blob([report.pdb_text], { type: "chemical/x-pdb" }), "upload.pdb");
+    if (extra.ligand_code) body.append("ligand_code", extra.ligand_code);
+    if (extra.ligand_chain) body.append("ligand_chain", extra.ligand_chain);
+    if (extra.ligand_resseq) body.append("ligand_resseq", String(extra.ligand_resseq));
+    state.complex = await api("/api/complex/validate-upload", { method: "POST", body });
+  }
+  renderComplex(state.complex);
+  showStatus("");
+}
+
+function bindComplexResult(report) {
+  const download = document.getElementById("download-cleaned");
+  if (download) {
+    download.onclick = async () => {
+      const payload = currentComplexRequest();
+      const response = await fetch("/api/complex/cleaned", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!response.ok) {
+        const body = await response.json();
+        showStatus(body.detail || "Could not build a cleaned receptor file.", "error");
+        return;
+      }
+      downloadBlob(await response.blob(), `${(report.pdb_id || "receptor").toLowerCase()}_cleaned_receptor.pdb`);
+    };
+  }
+  const padding = document.getElementById("box-padding");
+  const sizeX = document.getElementById("box-size-x");
+  const sizeY = document.getElementById("box-size-y");
+  const sizeZ = document.getElementById("box-size-z");
+  const config = document.getElementById("vina-config");
+  const refreshBox = (fromPadding) => {
+    if (!report.pocket || !config) return;
+    if (fromPadding && padding) state.complexBox = boxFromPadding(report.pocket, padding.value);
+    else if (state.complexBox) {
+      state.complexBox = {
+        ...state.complexBox,
+        size_x: Number(sizeX.value),
+        size_y: Number(sizeY.value),
+        size_z: Number(sizeZ.value),
+      };
+    }
+    if (fromPadding) {
+      if (sizeX) sizeX.value = state.complexBox.size_x;
+      if (sizeY) sizeY.value = state.complexBox.size_y;
+      if (sizeZ) sizeZ.value = state.complexBox.size_z;
+    }
+    config.value = vinaSnippet(state.complexBox);
+    const viewer = state.viewers["complex-viewer"];
+    if (viewer) {
+      viewer.box = state.complexBox;
+      applyComplexView(viewer, viewer.mode);
+    }
+  };
+  if (padding) padding.oninput = () => refreshBox(true);
+  [sizeX, sizeY, sizeZ].forEach((input) => {
+    if (input) input.oninput = () => refreshBox(false);
+  });
+  const copy = document.getElementById("copy-vina");
+  if (copy) {
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(config.value);
+        showStatus("Box settings copied.", "ok");
+      } catch (_error) {
+        config.select();
+        showStatus("Select the box settings and copy them.", "ok");
+      }
+    };
+  }
+  const toggleBox = document.getElementById("toggle-box");
+  if (toggleBox) {
+    toggleBox.onclick = () => {
+      const viewer = state.viewers["complex-viewer"];
+      if (!viewer) return;
+      viewer.showBox = !viewer.showBox;
+      toggleBox.textContent = viewer.showBox ? "Hide box in 3D" : "Show box in 3D";
+      applyComplexView(viewer, viewer.mode);
+    };
+  }
+  const candidateForm = document.getElementById("candidate-form");
+  if (candidateForm) {
+    candidateForm.onsubmit = async (event) => {
+      event.preventDefault();
+      const query = document.getElementById("candidate-query").value.trim();
+      if (!query) {
+        showStatus("Enter a ligand name or SMILES to check.", "error");
+        return;
+      }
+      const button = candidateForm.querySelector("button");
+      setBusy(button, true, "Checking…");
+      try {
+        showStatus("Checking the ligand against this pocket…");
+        state.complex = await api("/api/complex/precheck", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...currentComplexRequest(), candidate: query }),
+        });
+        if (!state.complexOpenSteps.includes(8)) state.complexOpenSteps.push(8);
+        renderComplex(state.complex);
+        showStatus("Ligand check finished. This is a prep hint, not a docking score.", "ok");
+      } catch (error) {
+        showStatus(error.message, "error");
+      } finally {
+        setBusy(button, false);
+      }
+    };
+  }
+}
+
+function applyComplexView(record, mode) {
+  const viewer = record.viewer;
+  record.mode = mode;
+  viewer.removeAllSurfaces();
+  viewer.removeAllShapes();
+  viewer.setStyle({}, {});
+  viewer.setStyle(
+    { hetflag: false },
+    { cartoon: { colorscheme: "chain", opacity: mode === "pocket" ? 0.45 : 1 } },
+  );
+  if (record.ligand) {
+    viewer.addStyle({
+      resn: record.ligand.code,
+      chain: record.ligand.chain || undefined,
+      resi: record.ligand.resseq,
+    }, { stick: { colorscheme: "greenCarbon", radius: mode === "pocket" ? 0.35 : 0.25 } });
+  }
+  if (mode === "pocket" && record.pocket.length) {
+    const grouped = {};
+    record.pocket.forEach((residue) => {
+      grouped[residue.chain] = grouped[residue.chain] || [];
+      grouped[residue.chain].push(residue.resseq);
+    });
+    Object.entries(grouped).forEach(([chain, resi]) => {
+      viewer.addStyle({ chain, resi }, { stick: { radius: 0.12 } });
+    });
+    if (record.ligand) {
+      viewer.zoomTo({ resn: record.ligand.code, chain: record.ligand.chain || undefined, resi: record.ligand.resseq }, 14);
+    }
+  } else {
+    viewer.zoomTo();
+  }
+  if (mode === "surface") {
+    viewer.addSurface(window.$3Dmol.SurfaceType.VDW, { opacity: 0.62, color: "white" }, { hetflag: false });
+  }
+  if (record.showBox && record.box) {
+    viewer.addBox({
+      center: { x: record.box.center_x, y: record.box.center_y, z: record.box.center_z },
+      dimensions: { w: record.box.size_x, h: record.box.size_y, d: record.box.size_z },
+      color: "#2a78d6",
+      opacity: 0.85,
+    });
+  }
+  viewer.render();
+}
+
+async function mountComplexViewer(report) {
+  const container = document.getElementById("complex-viewer");
+  if (!container) return;
+  const ready = await waitFor3Dmol();
+  if (!ready) {
+    container.innerHTML = `<p class="viewer-fallback">The 3D viewer could not load. You can still use the checklist and copy the box settings.</p>`;
+    return;
+  }
+  container.innerHTML = "";
+  const viewer = window.$3Dmol.createViewer(container, { backgroundColor: "#fcfcfb" });
+  viewer.addModel(report.pdb_text, "pdb");
+  const record = {
+    viewer,
+    mode: "cartoon",
+    ligand: report.selected_ligand,
+    pocket: (report.viewer && report.viewer.pocket_residues) || [],
+    box: state.complexBox || (report.pocket && report.pocket.box),
+    showBox: false,
+  };
+  state.viewers["complex-viewer"] = record;
+  applyComplexView(record, record.mode);
+  const panel = container.closest(".viewer-panel");
+  const markActive = (mode) => {
+    panel.querySelectorAll("[data-complex-view]").forEach((button) => {
+      button.classList.toggle("active", button.dataset.complexView === mode);
+    });
+  };
+  markActive(record.mode);
+  panel.querySelectorAll("[data-complex-view]").forEach((button) => {
+    button.onclick = () => {
+      applyComplexView(record, button.dataset.complexView);
+      markActive(button.dataset.complexView);
+    };
+  });
+  panel.querySelector("[data-complex-reset]").onclick = () => {
+    applyComplexView(record, "cartoon");
+    markActive("cartoon");
+  };
+}
+
+async function validateComplexById(pdbId, extra = {}) {
+  showStatus("Checking the structure…");
+  const payload = await api("/api/complex/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pdb_id: pdbId, ...extra }),
+  });
+  renderComplex(payload);
+  showStatus(payload.needs_ligand_choice ? "Pick the ligand that marks the pocket." : "Checklist ready.", payload.needs_ligand_choice ? "" : "ok");
+}
+
+async function validateComplexFile(file) {
+  const problem = pdbUploadError(file);
+  if (problem) throw new Error(problem);
+  showStatus(`Checking ${file.name || "the PDB file"}…`);
+  const body = new FormData();
+  body.append("file", file, file.name || "upload.pdb");
+  const payload = await api("/api/complex/validate-upload", { method: "POST", body });
+  renderComplex(payload);
+  showStatus(payload.needs_ligand_choice ? "Pick the ligand that marks the pocket." : "Checklist ready.", payload.needs_ligand_choice ? "" : "ok");
+}
+
+document.getElementById("complex-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = event.target.querySelector("button.primary");
+  const pdbId = document.getElementById("complex-pdb-id").value.trim();
+  if (!pdbId) {
+    showStatus("Enter a 4-character PDB ID, try an example, or choose a PDB file.", "error");
+    return;
+  }
+  setBusy(button, true, "Checking…");
+  try {
+    await validateComplexById(pdbId);
+  } catch (error) {
+    document.getElementById("complex-result").hidden = true;
+    document.getElementById("complex-ligand-choice").hidden = true;
+    showStatus(error.message, "error");
+  } finally {
+    setBusy(button, false);
+  }
+});
+
+document.querySelectorAll("[data-example-pdb]").forEach((button) => {
+  button.onclick = async () => {
+    document.getElementById("complex-pdb-id").value = button.dataset.examplePdb;
+    setBusy(button, true, "Checking…");
+    try {
+      await validateComplexById(button.dataset.examplePdb);
+    } catch (error) {
+      showStatus(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  };
+});
+
+document.getElementById("complex-file").addEventListener("change", async (event) => {
+  const input = event.target;
+  const file = input.files && input.files[0];
+  input.value = "";
+  setPdbPickerBusy(true);
+  try {
+    await validateComplexFile(file);
+  } catch (error) {
+    showStatus(error.message || "Could not read the PDB file.", "error");
+  } finally {
+    setPdbPickerBusy(false);
+  }
+});
+
+const complexDropzone = document.getElementById("complex-dropzone");
+["dragenter", "dragover"].forEach((name) => {
+  complexDropzone.addEventListener(name, (event) => {
+    event.preventDefault();
+    complexDropzone.classList.add("drag");
+  });
+});
+["dragleave", "drop"].forEach((name) => {
+  complexDropzone.addEventListener(name, (event) => {
+    event.preventDefault();
+    complexDropzone.classList.remove("drag");
+  });
+});
+complexDropzone.addEventListener("drop", async (event) => {
+  const file = event.dataTransfer.files[0];
+  if (!file) return;
+  try {
+    await validateComplexFile(file);
+  } catch (error) {
+    showStatus(error.message, "error");
+  }
+});
 
 async function showAppVersion() {
   try {

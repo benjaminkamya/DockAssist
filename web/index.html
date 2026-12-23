@@ -20,6 +20,7 @@
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="single" role="tab" aria-selected="true">Single ligand</button>
       <button class="tab" data-tab="batch" role="tab" aria-selected="false">Batch CSV</button>
+      <button class="tab" data-tab="complex" role="tab" aria-selected="false">Protein & Complex Validation</button>
       <button class="tab" data-tab="ml" role="tab" aria-selected="false">Diversity & ADMET</button>
     </nav>
   </header>
@@ -71,6 +72,39 @@
       </div>
       <div id="batch-result" hidden></div>
       <div id="batch-score" hidden></div>
+    </section>
+
+    <section id="panel-complex" class="panel">
+      <div class="intro">
+        <h1>Check a protein before docking</h1>
+        <p>This is a quick prep checklist, not a docking run. Load a PDB ID or file to see whether the structure looks ready, where the pocket is, and what you still need to fix in your docking software.</p>
+      </div>
+      <form id="complex-form" class="card">
+        <div class="form-row">
+          <label class="grow">
+            PDB ID
+            <input id="complex-pdb-id" name="pdb_id" placeholder="1HVR, 3PTB or 4PH9" maxlength="4" autocomplete="off" />
+          </label>
+          <button type="submit" class="primary">Check structure</button>
+        </div>
+        <div class="actions example-row">
+          <button type="button" data-example-pdb="1HVR">1HVR HIV-1 protease</button>
+          <button type="button" data-example-pdb="3PTB">3PTB trypsin–benzamidine</button>
+          <button type="button" data-example-pdb="4PH9">4PH9 COX-2</button>
+        </div>
+        <div class="dropzone complex-dropzone" id="complex-dropzone">
+          <p><strong>Or drop a .pdb file here</strong></p>
+          <div class="actions">
+            <label class="file-button" id="choose-pdb">
+              Choose PDB
+              <input id="complex-file" type="file" />
+            </label>
+          </div>
+          <p class="muted file-hint">On a phone, Choose PDB opens Files or Downloads. DockAssist checks that the file contains ATOM or HETATM records.</p>
+        </div>
+      </form>
+      <div id="complex-ligand-choice" class="card" hidden></div>
+      <div id="complex-result" hidden></div>
     </section>
 
     <section id="panel-ml" class="panel">

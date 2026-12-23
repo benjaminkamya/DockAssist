@@ -3,6 +3,7 @@ from io import BytesIO
 from fastapi.testclient import TestClient
 
 from dockassist.app import app
+from fixtures_pdb import sample_complex_pdb
 
 
 client = TestClient(app)
@@ -29,6 +30,13 @@ def test_health_and_homepage():
     assert script.status_code == 200
     assert 'batch-file").click' not in script.text
     assert "csvUploadError" in script.text
+    assert "Protein & Complex Validation" in home.text
+    assert 'id="complex-file"' in home.text
+    assert 'id="choose-pdb"' in home.text
+    complex_input = home.text.split('id="complex-file"', 1)[1][:180]
+    assert "hidden" not in complex_input
+    assert "Choose PDB" in home.text
+    assert "1HVR" in home.text
 
 
 def test_screen_smiles_returns_svg_and_descriptors():
@@ -191,3 +199,59 @@ def test_score_batch_csv_export():
 def test_removed_coursework_endpoints_are_gone():
     assert client.post("/api/ml/classify-json", json={"use_example": True}).status_code == 404
     assert client.get("/api/ml/example").status_code == 404
+
+
+def test_complex_upload_validation_and_cleaned_download():
+    pdb_text = sample_complex_pdb()
+    response = client.post(
+        "/api/complex/validate-upload",
+        files={"file": ("complex.pdb", BytesIO(pdb_text.encode()), "chemical/x-pdb")},
+        data={"ligand_code": "BEN"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["pocket"]["ligand"]["code"] == "BEN"
+    assert payload["checklist"][0]["badge"] in {"Ready", "Needs Prep", "Note"}
+    assert payload["waters"]["pocket_count"] == 1
+    assert "pdb_text" in payload
+
+    cleaned = client.post(
+        "/api/complex/cleaned",
+        json={"pdb_text": pdb_text, "ligand_code": "BEN", "ligand_chain": "A", "ligand_resseq": 101},
+    )
+    assert cleaned.status_code == 200
+    assert "HOH" not in cleaned.text
+    assert "BEN" in cleaned.text
+
+
+def test_complex_precheck_and_invalid_pdb_id(monkeypatch):
+    pdb_text = sample_complex_pdb()
+
+    def fake_fetch(pdb_id: str) -> str:
+        assert pdb_id == "1HVR"
+        return pdb_text
+
+    monkeypatch.setattr("dockassist.complex.fetch_pdb_text", fake_fetch)
+    checked = client.post("/api/complex/validate", json={"pdb_id": "1HVR", "ligand_code": "BEN"})
+    assert checked.status_code == 200
+    pre = client.post("/api/complex/precheck", json={
+        "pdb_id": "1HVR",
+        "ligand_code": "BEN",
+        "candidate": "CCO",
+        "candidate_type": "smiles",
+    })
+    assert pre.status_code == 200
+    body = pre.json()["precheck"]
+    assert body["prep"]["minimisation"]["ok"] is True
+    assert "pH 7.4" in body["prep"]["protonation"]
+    assert "Gasteiger" in body["prep"]["charges"]
+
+    bad = client.post("/api/complex/validate", json={"pdb_id": "ZZ"})
+    assert bad.status_code == 400
+
+
+def test_complex_examples_are_listed():
+    response = client.get("/api/complex/examples")
+    assert response.status_code == 200
+    ids = {item["pdb_id"] for item in response.json()["examples"]}
+    assert {"1HVR", "3PTB", "4PH9"} <= ids
