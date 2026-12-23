@@ -19,6 +19,16 @@ def test_health_and_homepage():
     assert "v2.0.0" in home.text
     assert "Diversity & ADMET" in home.text
     assert "3Dmol" in home.text or "3dmol" in home.text.lower()
+    assert 'id="batch-file"' in home.text
+    assert 'id="choose-file"' in home.text
+    batch_input = home.text.split('id="batch-file"', 1)[1][:180]
+    assert "hidden" not in batch_input
+    assert 'accept=".csv,text/csv"' not in home.text
+    assert "Choose CSV" in home.text
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert 'batch-file").click' not in script.text
+    assert "csvUploadError" in script.text
 
 
 def test_screen_smiles_returns_svg_and_descriptors():
@@ -94,6 +104,27 @@ def test_batch_upload_and_exports():
     sdf_export = client.post("/api/batch/export/sdf", json={"molecules": payload["results"]})
     assert sdf_export.status_code == 200
     assert sdf_export.text.count("$$$$") == 2
+
+
+def test_batch_upload_accepts_excel_csv_mime_and_bom():
+    csv_text = "input,type,name\nCCO,smiles,Ethanol\n"
+    bom_csv = ("\ufeff" + csv_text).encode("utf-8")
+    response = client.post(
+        "/api/batch",
+        files={"file": ("ligands.csv", BytesIO(bom_csv), "application/vnd.ms-excel")},
+    )
+    assert response.status_code == 200
+    assert response.json()["summary"]["screened"] == 1
+    assert response.json()["results"][0]["name"] == "Ethanol"
+
+
+def test_batch_upload_rejects_empty_file():
+    response = client.post(
+        "/api/batch",
+        files={"file": ("empty.csv", BytesIO(b""), "text/csv")},
+    )
+    assert response.status_code == 400
+    assert "empty" in response.json()["detail"].lower()
 
 
 def test_pca_endpoint():

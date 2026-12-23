@@ -170,11 +170,25 @@ def _batch_payload(table) -> dict:
     }
 
 
+def _read_uploaded_csv(raw: bytes):
+    if not raw or not raw.strip():
+        raise ValueError("The uploaded CSV file is empty.")
+    last_error = None
+    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+        except UnicodeDecodeError as error:
+            last_error = error
+            continue
+        return pd.read_csv(BytesIO(text.encode("utf-8")), dtype=str).fillna("")
+    raise ValueError("Could not decode the CSV file as text.") from last_error
+
+
 @app.post("/api/batch")
 async def api_batch(file: UploadFile = File(...)) -> dict:
     try:
         raw = await file.read()
-        table = pd.read_csv(BytesIO(raw), dtype=str).fillna("")
+        table = _read_uploaded_csv(raw)
         table = prepare_batch_table(table)
         return _batch_payload(table)
     except ValueError as error:

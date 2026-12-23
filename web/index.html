@@ -59,12 +59,15 @@
         <p>Upload a CSV with an <code>input</code> column. Failed rows are logged, duplicates are removed by canonical SMILES, flagged ligands show which docking checks failed and why, and passing ligands can be exported as a docking-ready 3D SDF.</p>
       </div>
       <div class="card dropzone" id="dropzone">
-        <input id="batch-file" type="file" accept=".csv,text/csv" hidden />
         <p><strong>Drop a CSV here</strong> or choose a file</p>
         <div class="actions">
-          <button type="button" id="choose-file">Choose CSV</button>
+          <label class="file-button" id="choose-file">
+            Choose CSV
+            <input id="batch-file" type="file" />
+          </label>
           <button type="button" class="primary" id="load-example">Load example ligands</button>
         </div>
+        <p class="muted file-hint">On a phone, Choose CSV opens Files or Downloads. DockAssist checks that the file is a CSV with an <code>input</code> column.</p>
       </div>
       <div id="batch-result" hidden></div>
       <div id="batch-score" hidden></div>

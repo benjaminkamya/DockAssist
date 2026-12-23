@@ -50,6 +50,14 @@ def test_screen_aspirin_lipinski_and_descriptors():
     assert "smiles" in row
 
 
+def test_near_zero_logp_is_not_negative_zero():
+    row = screen(from_smiles("CCO"))
+    assert row["logp"] == 0
+    logp_rule = next(rule for rule in docking_rule_results(row) if rule["id"] == "logp")
+    assert logp_rule["comparison"].startswith("0 ")
+    assert "-0" not in logp_rule["comparison"]
+
+
 def test_screen_large_ligand_fails_lipinski():
     # Itraconazole is a classic Lipinski failure in the example set.
     ligand = Ligand(

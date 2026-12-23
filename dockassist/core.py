@@ -501,10 +501,15 @@ def docking_rule_results(descriptors: dict) -> list[dict]:
     return results
 
 
+def _round_descriptor(value) -> float:
+    rounded = round(float(value), 2)
+    return 0.0 if rounded == 0 else rounded
+
+
 def screen(ligand: Ligand) -> dict:
     """Calculate descriptors and rule checks for one ligand as a flat row."""
     molecule = to_mol(ligand.smiles)
-    d = {key: round(func(molecule), 2) for key, func in DESCRIPTORS.items()}
+    d = {key: _round_descriptor(func(molecule)) for key, func in DESCRIPTORS.items()}
     violations = sum(not rule(d) for rule in LIPINSKI_RULES.values())
     flags = [item["label"] for item in docking_rule_results(d) if not item["passed"]]
     return {
